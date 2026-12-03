@@ -52,6 +52,11 @@ jobs:
               </style>
           </resources>
           EOF
+          cat << 'EOF' > app/src/main/res/values/extra_strings.xml
+          <resources>
+              <string name="service_desc">FocusLock AI ilovalarni bloklash va fokusni saqlash xizmati</string>
+          </resources>
+          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
