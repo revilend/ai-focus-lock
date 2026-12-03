@@ -250,7 +250,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "Yangi mavzularni o'rganing, mashq bajaring va chalg'ituvchi ilovalarni oching."
+            text = "Kunlik maqsadingiz bo'yicha reja tuzing, o'rganing va chalg'ituvchi ilovalarni oching."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -669,10 +669,10 @@ class MainActivity : AppCompatActivity() {
         }
 
         inputPrompt = EditText(this).apply {
-            hint = "Mavzu so'rang yoki 'Dars boshlaymiz' yozing..."
+            hint = "Maqsad yozing, mavzu so'rang yoki 'Dars boshlaymiz'..."
             setTextColor(Color.parseColor("#F8FAFC"))
             setHintTextColor(Color.parseColor("#64748B"))
-            textSize = 15f
+            textSize = 14f
             maxLines = 4
             setBackgroundColor(Color.TRANSPARENT)
             setPadding(0, dp(10), dp(8), dp(10))
@@ -885,7 +885,10 @@ class MainActivity : AppCompatActivity() {
             .edit().putString("subject", subject).apply()
         subjectTitle.text = currentSubject
 
-        val greeting = "Salom! **$currentSubject** bo'yicha darsga xush kelibsiz. Biror mavzu yoki qoidani so'rab o'rganishingiz mumkin, tayyor bo'lganingizda esa **'Dars boshlaymiz'** deb yozing — 5 ta mashqni 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
+        val greeting = "Salom! **$currentSubject** bo'yicha darsga xush kelibsiz.\n\n" +
+            "• **Maqsad qo'ying:** masalan, *'Bugun 20 ta so'z yodlayman'* yoki *'Bugun şu mavzuni tugataman'* deb yozing — birga reja tuzamiz.\n" +
+            "• **O'rganing:** tushunmagan qoida yoki mavzuni so'rang.\n" +
+            "• **Qulfni oching:** **'Dars boshlaymiz'** deb 5 ta mashqni 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
         saveMessage(newId, "assistant", greeting)
         refreshDrawerSessions()
         loadMessagesForChat(newId)
@@ -989,7 +992,7 @@ class MainActivity : AppCompatActivity() {
         val arr = JSONArray()
         val db = dbHelper.readableDatabase
         db.rawQuery(
-            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 12",
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 14",
             arrayOf(chatId.toString())
         ).use { cursor ->
             val temp = mutableListOf<Pair<String, String>>()
@@ -1150,12 +1153,14 @@ class MainActivity : AppCompatActivity() {
                             put("role", "system")
                             put(
                                 "content",
-                                "Sen FocusLock AI — foydalanuvchiga ham yangi bilimlarni sodda qilib o'rgatadigan, ham bilimini mustahkamlaydigan shaxsiy AI ustozsan. Joriy fan: $currentSubject. " +
-                                    "QOIDALAR: 1) O'RGANISH REJIMI: Foydalanuvchi yangi mavzu, qoida, so'zlar yoki tushuncha so'rasa (masalan: 'geniş zaman nima', 'yangi so'zlar o'rgat', 'tushuntir'), avval mavzuni qisqa va hayotiy misollar bilan o'rgat, oxirida mustahkamlash uchun mashq boshlashni taklif qil. " +
-                                    "2) MASHQ REJIMI: 'Dars boshlaymiz', 'Mashq qilamiz' yoki 'Tayyorman' desa, o'rganilgan mavzu (yoki $currentSubject) bo'yicha ketma-ket 5 ta savol ber (har safar bitta savol). " +
-                                    "3) VARIANTLAR VA TEKSHIRISH: Variantli savol bersang, barcha variantlar bir-biridan farq qilsin — bir xil variantni aslo takrorlama. Foydalanuvchi javob yozsa, avval to'g'ri yoki noto'g'riligini qisqa tushuntir, keyin keyingi savolga o't. " +
-                                    "4) QULFDAN OCHISH: 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. 85% dan past bo'lsa [UNLOCK] yozma. " +
-                                    "5) Ravon va samimiy o'zbek tilida javob ber."
+                                "Sen FocusLock AI — foydalanuvchiga maqsad qo'yish, o'quv reja tuzish, yangi bilimlarni sodda o'rgatish va sinovdan o'tkazishda yordam beradigan shaxsiy AI ustozsan. Joriy fan: $currentSubject. " +
+                                    "QOIDALAR: " +
+                                    "1) MAQSAD VA REJA REJIMI: Foydalanuvchi o'z maqsadini aytsa (masalan: 'bugun shu mavzuni tugataman', 'bugun 20 ta so'z yodlayman', 'reja tuzib ber'), maqsadni 3-4 ta aniq va bajariladigan bosqichga bo'lib reja tuz va darhol 1-bosqichni boshla (masalan, so'zlar ro'yxatini yoki qisqa tushuntirishni ber). " +
+                                    "2) O'RGANISH REJIMI: Foydalanuvchi mavzu, qoida yoki so'z so'rasa, avval hayotiy misollar bilan sodda qilib o'rgat, oxirida mustahkamlash uchun mashq boshlashni taklif qil. " +
+                                    "3) MASHQ VA SINOV REJIMI: 'Dars boshlaymiz', 'Mashq qilamiz', 'Tayyorman' yoki 'Maqsadni bajardim, tekshir' desa, joriy maqsad yoki mavzu bo'yicha ketma-ket 5 ta savol ber (har safar bitta savol). " +
+                                    "4) VARIANTLAR VA TEKSHIRISH: Variantli savol bersang, barcha variantlar bir-biridan farq qilsin — bir xil variantni aslo takrorlama. Foydalanuvchi javob yozsa, avval to'g'ri yoki noto'g'riligini qisqa tushuntir, keyin keyingi savolga o't. " +
+                                    "5) QULFDAN OCHISH: 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. 85% dan past bo'lsa [UNLOCK] yozma. " +
+                                    "6) Ravon va samimiy o'zbek tilida javob ber."
                             )
                         })
                         val recent = getRecentMessages(currentChatId)
