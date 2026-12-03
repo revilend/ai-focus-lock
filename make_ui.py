@@ -994,7 +994,8 @@ class MainActivity : AppCompatActivity() {
                     grantTemporaryUnlock(45)
                 }
             } catch (e: Exception) {
-                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}\n\nAgar AI ishlamayotgan bo'lsa, Sozlamalar -> Oflayn mini-test orqali ilovalarni vaqtincha ochishingiz mumkin."
+                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}. Agar AI ishlamayotgan bo'lsa, Sozlamalar -> Oflayn mini-test orqali ilovalarni vaqtincha ochishingiz mumkin."
+                
                 appendBubble("assistant", errMsg)
             }
         }
