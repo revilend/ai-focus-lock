@@ -5,13 +5,31 @@ def write(path, text):
     with open(path, "w", encoding="utf-8") as f:
         f.write(text.strip() + "\n")
 
+write("app/src/main/res/drawable/ic_launcher.xml", """
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <path android:fillColor="#0D1117" android:pathData="M0,0h108v108h-108z"/>
+    <path android:fillColor="#1F6FEB" android:pathData="M54,18A36,36 0 1,1 53.9,18z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M42,48v-6c0,-6.6 5.4,-12 12,-12s12,5.4 12,12v6h3c2.2,0 4,1.8 4,4v22c0,2.2 -1.8,4 -4,4H39c-2.2,0 -4,-1.8 -4,-4V52c0,-2.2 1.8,-4 4,-4h3zM47,48h14v-6c0,-3.9 -3.1,-7 -7,-7s-7,3.1 -7,7v6zM54,59c-2.2,0 -4,1.8 -4,4c0,1.5 0.8,2.8 2,3.5V71h4v-4.5c1.2,-0.7 2,-2 2,-3.5c0,-2.2 -1.8,-4 -4,-4z"/>
+</vector>
+""")
+
 write("app/src/main/AndroidManifest.xml", """
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <application android:allowBackup="true" android:label="FocusLock AI" android:supportsRtl="true" android:theme="@style/Theme.Material3.Dark.NoActionBar">
+    <application
+        android:allowBackup="true"
+        android:icon="@drawable/ic_launcher"
+        android:label="FocusLock AI"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.Material3.Dark.NoActionBar">
         <activity android:name=".MainActivity" android:exported="true" android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
