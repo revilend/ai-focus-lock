@@ -5,8 +5,8 @@ root = Path(".")
 main_activity = """package uz.revilend.aifocuslock
 
 import android.Manifest
-import android.app.AlertDialog
 import android.app.AppOpsManager
+import android.app.Dialog
 import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
@@ -15,6 +15,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Color
 import android.graphics.Typeface
+import android.graphics.drawable.ColorDrawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.os.Build
@@ -24,15 +25,18 @@ import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.text.InputType
+import android.transition.TransitionManager
+import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.Window
+import android.view.WindowManager
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
-import android.widget.ImageButton
+import android.widget.FrameLayout
 import android.widget.LinearLayout
-import android.widget.ListView
 import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
@@ -95,17 +99,19 @@ class MainActivity : AppCompatActivity() {
     private lateinit var markwon: Markwon
     private lateinit var dbHelper: ChatDbHelper
     private lateinit var drawerLayout: DrawerLayout
-    private lateinit var drawerListView: ListView
+    private lateinit var sessionsContainer: LinearLayout
     private lateinit var chatScrollView: ScrollView
     private lateinit var chatContainer: LinearLayout
-    private lateinit var statusText: TextView
-    private lateinit var subjectBadge: TextView
+    private lateinit var statusPill: TextView
+    private lateinit var subjectTitle: TextView
     private lateinit var inputPrompt: EditText
+    private lateinit var btnSend: TextView
 
     private var currentChatId: Long = -1L
     private var currentSubject: String = "Turk tili"
     private var sessions: List<ChatSession> = emptyList()
     private var currentScreen: String = "none"
+    private var typingBubble: View? = null
     private val uiHandler = Handler(Looper.getMainLooper())
 
     private val timerRunnable = object : Runnable {
@@ -117,8 +123,27 @@ class MainActivity : AppCompatActivity() {
         }
     }
 
+    private fun dp(value: Int): Int {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value.toFloat(),
+            resources.displayMetrics
+        ).toInt()
+    }
+
+    private fun dpf(value: Float): Float {
+        return TypedValue.applyDimension(
+            TypedValue.COMPLEX_UNIT_DIP,
+            value,
+            resources.displayMetrics
+        )
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.statusBarColor = Color.parseColor("#090C12")
+        window.navigationBarColor = Color.parseColor("#090C12")
+
         markwon = Markwon.create(this)
         dbHelper = ChatDbHelper(this)
 
@@ -188,39 +213,51 @@ class MainActivity : AppCompatActivity() {
 
     private fun showAuthScreen() {
         currentScreen = "auth"
+        val scroll = ScrollView(this).apply {
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#090C12"))
+        }
+
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(56, 64, 56, 64)
-            setBackgroundColor(Color.parseColor("#0B0E14"))
+            setPadding(dp(24), dp(32), dp(24), dp(32))
+            setBackgroundColor(Color.parseColor("#090C12"))
+        }
+
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_HORIZONTAL
+            setPadding(dp(24), dp(28), dp(24), dp(28))
+            background = roundRect("#101622", "#1E293B", 24f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
         val badge = TextView(this).apply {
             text = "FOCUSLOCK AI"
-            textSize = 12f
-            letterSpacing = 0.2f
+            textSize = 11f
+            letterSpacing = 0.18f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.parseColor("#38BDF8"))
-            gravity = Gravity.CENTER
-            setPadding(24, 10, 24, 10)
-            background = cardDrawable("#111827", "#1E3A5F", 50f)
+            setPadding(dp(14), dp(6), dp(14), dp(6))
+            background = roundRect("#0C1E35", "#1D4ED8", 50f)
         }
 
         val title = TextView(this).apply {
             text = "Diqqatni jamlang"
-            textSize = 28f
+            textSize = 26f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F8FAFC"))
             gravity = Gravity.CENTER
-            setPadding(0, 24, 0, 8)
+            setPadding(0, dp(16), 0, dp(6))
         }
 
         val subtitle = TextView(this).apply {
-            text = "Dars vazifasini bajaring — chalg'ituvchi ilovalar avtomatik ochiladi."
+            text = "Qisqa dars vazifasini bajaring va chalg'ituvchi ilovalarni oching."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 40)
+            setPadding(0, 0, 0, dp(24))
         }
 
         val emailInput = EditText(this).apply {
@@ -228,8 +265,9 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
-            setPadding(36, 30, 36, 30)
-            background = cardDrawable("#131823", "#232B3A", 24f)
+            textSize = 15f
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundRect("#0B0F19", "#243044", 14f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
@@ -238,42 +276,29 @@ class MainActivity : AppCompatActivity() {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
             setTextColor(Color.WHITE)
             setHintTextColor(Color.parseColor("#64748B"))
-            setPadding(36, 30, 36, 30)
-            background = cardDrawable("#131823", "#232B3A", 24f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 20
-            layoutParams = lp
-        }
-
-        val btnLogin = Button(this).apply {
-            text = "KIRISH"
             textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = cardDrawable("#2563EB", "#3B82F6", 24f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120)
-            lp.topMargin = 28
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            background = roundRect("#0B0F19", "#243044", 14f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(12)
             layoutParams = lp
         }
 
-        val btnRegister = Button(this).apply {
-            text = "RO'YXATDAN O'TISH"
-            textSize = 14f
-            setTextColor(Color.parseColor("#93C5FD"))
-            background = cardDrawable("#131823", "#232B3A", 24f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 112)
-            lp.topMargin = 16
+        val btnLogin = makeSmoothButton("Kirish", "#2563EB", "#3B82F6", Color.WHITE, 14f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50))
+            lp.topMargin = dp(20)
             layoutParams = lp
         }
 
-        val btnGoogle = Button(this).apply {
-            text = "GOOGLE ORQALI KIRISH"
-            textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.parseColor("#0B0E14"))
-            background = cardDrawable("#F8FAFC", "#FFFFFF", 24f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120)
-            lp.topMargin = 20
+        val btnRegister = makeSmoothButton("Ro'yxatdan o'tish", "#161F30", "#2A3852", Color.parseColor("#93C5FD"), 14f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(48))
+            lp.topMargin = dp(10)
+            layoutParams = lp
+        }
+
+        val btnGoogle = makeSmoothButton("Google orqali kirish", "#F8FAFC", "#FFFFFF", Color.parseColor("#090C12"), 14f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(50))
+            lp.topMargin = dp(14)
             layoutParams = lp
         }
 
@@ -302,15 +327,17 @@ class MainActivity : AppCompatActivity() {
             startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)))
         }
 
-        root.addView(badge)
-        root.addView(title)
-        root.addView(subtitle)
-        root.addView(emailInput)
-        root.addView(passInput)
-        root.addView(btnLogin)
-        root.addView(btnRegister)
-        root.addView(btnGoogle)
-        setContentView(root)
+        card.addView(badge)
+        card.addView(title)
+        card.addView(subtitle)
+        card.addView(emailInput)
+        card.addView(passInput)
+        card.addView(btnLogin)
+        card.addView(btnRegister)
+        card.addView(btnGoogle)
+        root.addView(card)
+        scroll.addView(root)
+        setContentView(scroll)
     }
 
     private fun showPermissionsGateScreen() {
@@ -322,50 +349,46 @@ class MainActivity : AppCompatActivity() {
         val allGranted = hasAllRequiredPermissions()
 
         val scroll = ScrollView(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0E14"))
+            isFillViewport = true
+            setBackgroundColor(Color.parseColor("#090C12"))
         }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER_HORIZONTAL
-            setPadding(48, 64, 48, 64)
-            setBackgroundColor(Color.parseColor("#0B0E14"))
-        }
-
-        val icon = TextView(this).apply {
-            text = "🔒"
-            textSize = 42f
             gravity = Gravity.CENTER
+            setPadding(dp(20), dp(28), dp(20), dp(28))
+            setBackgroundColor(Color.parseColor("#090C12"))
         }
 
         val title = TextView(this).apply {
-            text = "Majburiy ruxsatlar"
+            text = "Ruxsatlarni sozlash"
             textSize = 24f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F8FAFC"))
             gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 8)
         }
 
         val subtitle = TextView(this).apply {
-            text = "FocusLock AI ishlashi va chalg'ituvchi ilovalarni bloklashi uchun quyidagi ruxsatlarni yoqing. Ruxsatlar berilmaguncha chat ochilmaydi."
+            text = "Ilova chalg'ituvchi dasturlarni nazorat qilishi uchun quyidagi ruxsatlarni yoqing."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 32)
+            setPadding(dp(8), dp(8), dp(8), dp(24))
         }
 
         val usageCard = buildPermissionCard(
-            title = "1. Foydalanish statistikasi (Usage Access)",
-            desc = "Qaysi chalg'ituvchi ilova ochilganini aniqlash uchun kerak.",
+            step = "01",
+            title = "Foydalanish statistikasi",
+            desc = "Ochiq turgan ilovani aniqlash uchun zarur.",
             granted = hasUsage
         ) {
             startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
         }
 
         val overlayCard = buildPermissionCard(
-            title = "2. Ilovalar ustida ko'rsatish (Overlay)",
-            desc = "Bloklangan ilova ustidan qulf oynasini chiqarish uchun kerak.",
+            step = "02",
+            title = "Ilovalar ustida ko'rsatish",
+            desc = "Bloklangan ilova ustidan dars oynasini chiqaradi.",
             granted = hasOverlay
         ) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
@@ -380,39 +403,36 @@ class MainActivity : AppCompatActivity() {
 
         val miuiCard = if (isXiaomi) {
             buildPermissionCard(
-                title = "3. Fonda qalqib chiquvchi oyna (Xiaomi)",
-                desc = "Boshqa ruxsatlar ichidan 'Fonda ishlayotganda qalqib chiquvchi oynalarni ko'rsatish'ni yoqing.",
+                step = "03",
+                title = "Fonda qalqib chiquvchi oyna",
+                desc = "Boshqa ruxsatlar ichidan fonda oyna ochishni yoqing.",
                 granted = hasMiuiPopup
             ) {
                 openMiuiPermissionsEditor()
             }
         } else null
 
-        val btnCheck = Button(this).apply {
-            text = if (allGranted) "CHATGA O'TISH" else "RUXSATLARNI TEKSHIRISH"
-            textSize = 15f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = if (allGranted) {
-                cardDrawable("#10B981", "#34D399", 24f)
-            } else {
-                cardDrawable("#2563EB", "#3B82F6", 24f)
-            }
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120)
-            lp.topMargin = 24
+        val btnCheck = makeSmoothButton(
+            label = if (allGranted) "Chatga o'tish →" else "Holatni tekshirish",
+            fillHex = if (allGranted) "#059669" else "#2563EB",
+            strokeHex = if (allGranted) "#10B981" else "#3B82F6",
+            textColor = Color.WHITE,
+            radiusDp = 16f
+        ).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(52))
+            lp.topMargin = dp(12)
             layoutParams = lp
             setOnClickListener {
                 if (hasAllRequiredPermissions()) {
                     startMonitoringServiceIfPermitted()
                     showMainWorkspace()
                 } else {
-                    Toast.makeText(this@MainActivity, "Barcha kerakli ruxsatlarni yoqing!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Barcha ruxsatlarni yoqing", Toast.LENGTH_SHORT).show()
                     showPermissionsGateScreen()
                 }
             }
         }
 
-        root.addView(icon)
         root.addView(title)
         root.addView(subtitle)
         root.addView(usageCard)
@@ -424,6 +444,7 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun buildPermissionCard(
+        step: String,
         title: String,
         desc: String,
         granted: Boolean,
@@ -431,14 +452,14 @@ class MainActivity : AppCompatActivity() {
     ): LinearLayout {
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(32, 28, 32, 28)
-            background = cardDrawable(
-                "#131823",
-                if (granted) "#10B981" else "#334155",
-                24f
+            setPadding(dp(18), dp(16), dp(18), dp(16))
+            background = roundRect(
+                "#101622",
+                if (granted) "#059669" else "#1E293B",
+                18f
             )
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.bottomMargin = 20
+            lp.bottomMargin = dp(12)
             layoutParams = lp
         }
 
@@ -447,54 +468,63 @@ class MainActivity : AppCompatActivity() {
             gravity = Gravity.CENTER_VERTICAL
         }
 
+        val stepPill = TextView(this).apply {
+            text = step
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(if (granted) Color.parseColor("#34D399") else Color.parseColor("#60A5FA"))
+            gravity = Gravity.CENTER
+            val lp = LinearLayout.LayoutParams(dp(34), dp(34))
+            lp.rightMargin = dp(12)
+            layoutParams = lp
+            background = roundRect(
+                if (granted) "#064E3B" else "#172554",
+                if (granted) "#10B981" else "#2563EB",
+                10f
+            )
+        }
+
+        val textCol = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
         val tvTitle = TextView(this).apply {
             text = title
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            setTextColor(Color.parseColor("#F8FAFC"))
         }
-
-        val statusBadge = TextView(this).apply {
-            text = if (granted) "YOQILGAN" else "KERAK"
-            textSize = 11f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(if (granted) Color.parseColor("#34D399") else Color.parseColor("#F87171"))
-            setPadding(18, 8, 18, 8)
-            background = cardDrawable(
-                if (granted) "#064E3B" else "#450A0A",
-                if (granted) "#10B981" else "#EF4444",
-                50f
-            )
-        }
-
-        topRow.addView(tvTitle)
-        topRow.addView(statusBadge)
 
         val tvDesc = TextView(this).apply {
             text = desc
-            textSize = 13f
+            textSize = 12f
             setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 10, 0, 18)
+            setPadding(0, dp(2), 0, 0)
         }
 
-        val btn = Button(this).apply {
-            text = if (granted) "SOZLAMANI KO'RISH" else "YOQISH"
-            textSize = 13f
+        textCol.addView(tvTitle)
+        textCol.addView(tvDesc)
+
+        val actionChip = TextView(this).apply {
+            text = if (granted) "✓ Tayyor" else "Yoqish"
+            textSize = 12f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = cardDrawable(
-                if (granted) "#1E293B" else "#2563EB",
-                if (granted) "#334155" else "#3B82F6",
-                18f
+            setTextColor(if (granted) Color.parseColor("#34D399") else Color.WHITE)
+            setPadding(dp(14), dp(8), dp(14), dp(8))
+            background = roundRect(
+                if (granted) "#064E3B" else "#2563EB",
+                if (granted) "#10B981" else "#3B82F6",
+                50f
             )
-            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 96)
             setOnClickListener { onGrantClick() }
         }
 
+        topRow.addView(stepPill)
+        topRow.addView(textCol)
+        topRow.addView(actionChip)
         card.addView(topRow)
-        card.addView(tvDesc)
-        card.addView(btn)
+        card.setOnClickListener { onGrantClick() }
         return card
     }
 
@@ -533,7 +563,7 @@ class MainActivity : AppCompatActivity() {
                         .apply()
                     routeUser()
                 } else if (isSignUp) {
-                    Toast.makeText(this@MainActivity, "Akkount yaratildi! Endi KIRISH tugmasini bosing.", Toast.LENGTH_LONG).show()
+                    Toast.makeText(this@MainActivity, "Akkount yaratildi! Endi Kirish tugmasini bosing.", Toast.LENGTH_LONG).show()
                 } else {
                     Toast.makeText(this@MainActivity, "Token olinmadi", Toast.LENGTH_SHORT).show()
                 }
@@ -546,66 +576,80 @@ class MainActivity : AppCompatActivity() {
     private fun showMainWorkspace() {
         currentScreen = "workspace"
         drawerLayout = DrawerLayout(this).apply {
-            setBackgroundColor(Color.parseColor("#0B0E14"))
+            setBackgroundColor(Color.parseColor("#090C12"))
+            setScrimColor(Color.parseColor("#99000000"))
         }
 
         val mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setBackgroundColor(Color.parseColor("#0B0E14"))
+            setBackgroundColor(Color.parseColor("#090C12"))
         }
 
+        // Silliq yuqori panel
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(24, 24, 24, 20)
-            setBackgroundColor(Color.parseColor("#111622"))
+            setPadding(dp(16), dp(14), dp(16), dp(14))
+            setBackgroundColor(Color.parseColor("#0E131F"))
         }
 
-        val menuBtn = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_sort_by_size)
-            setColorFilter(Color.parseColor("#E2E8F0"))
-            background = cardDrawable("#1E293B", "#334155", 16f)
-            layoutParams = LinearLayout.LayoutParams(96, 96)
+        val menuBtn = TextView(this).apply {
+            text = "☰"
+            textSize = 18f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+            background = roundRect("#161E2E", "#243044", 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
             setOnClickListener { drawerLayout.openDrawer(Gravity.LEFT) }
         }
 
         val titleBox = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            lp.leftMargin = 20
+            lp.leftMargin = dp(12)
+            lp.rightMargin = dp(8)
             layoutParams = lp
         }
 
-        statusText = TextView(this).apply {
-            textSize = 14f
+        subjectTitle = TextView(this).apply {
+            text = currentSubject
+            textSize = 16f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F8FAFC"))
         }
 
-        subjectBadge = TextView(this).apply {
-            text = "Fan: $currentSubject"
-            textSize = 12f
-            setTextColor(Color.parseColor("#38BDF8"))
+        statusPill = TextView(this).apply {
+            textSize = 11f
+            setTypeface(typeface, Typeface.BOLD)
+            setPadding(0, dp(2), 0, 0)
         }
 
-        titleBox.addView(statusText)
-        titleBox.addView(subjectBadge)
+        titleBox.addView(subjectTitle)
+        titleBox.addView(statusPill)
 
-        val btnSettings = ImageButton(this).apply {
-            setImageResource(android.R.drawable.ic_menu_preferences)
-            setColorFilter(Color.parseColor("#E2E8F0"))
-            background = cardDrawable("#1E293B", "#334155", 16f)
-            layoutParams = LinearLayout.LayoutParams(96, 96)
-            setOnClickListener { openSettingsDialog() }
+        val btnSettings = TextView(this).apply {
+            text = "⚙"
+            textSize = 18f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+            background = roundRect("#161E2E", "#243044", 12f)
+            layoutParams = LinearLayout.LayoutParams(dp(42), dp(42))
+            setOnClickListener { showSmoothSettingsDialog() }
         }
 
         topBar.addView(menuBtn)
         topBar.addView(titleBox)
         topBar.addView(btnSettings)
 
+        val divider = View(this).apply {
+            setBackgroundColor(Color.parseColor("#182032"))
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 2)
+        }
+
         chatScrollView = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            setPadding(24, 16, 24, 16)
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            clipToPadding = false
         }
 
         chatContainer = LinearLayout(this).apply {
@@ -613,31 +657,41 @@ class MainActivity : AppCompatActivity() {
         }
         chatScrollView.addView(chatContainer)
 
-        val inputBar = LinearLayout(this).apply {
+        // Silliq xabar yozish paneli
+        val inputWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(20, 16, 20, 22)
-            setBackgroundColor(Color.parseColor("#111622"))
+            setPadding(dp(12), dp(10), dp(12), dp(14))
+            setBackgroundColor(Color.parseColor("#0E131F"))
+        }
+
+        val pillBox = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(4), dp(6), dp(4))
+            background = roundRect("#151C2B", "#26334D", 26f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
         inputPrompt = EditText(this).apply {
-            hint = "'Dars boshlaymiz' yozing..."
-            setTextColor(Color.WHITE)
+            hint = "'Dars boshlaymiz' deb yozing..."
+            setTextColor(Color.parseColor("#F8FAFC"))
             setHintTextColor(Color.parseColor("#64748B"))
             textSize = 15f
-            setPadding(32, 24, 32, 24)
-            background = cardDrawable("#182030", "#2A364F", 28f)
-            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
-            lp.rightMargin = 14
-            layoutParams = lp
+            maxLines = 4
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(0, dp(10), dp(8), dp(10))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
         }
 
-        val btnSend = Button(this).apply {
-            text = "➤"
+        btnSend = TextView(this).apply {
+            text = "↑"
             textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = cardDrawable("#2563EB", "#3B82F6", 28f)
-            layoutParams = LinearLayout.LayoutParams(110, 110)
+            gravity = Gravity.CENTER
+            background = roundRect("#2563EB", "#3B82F6", 20f)
+            layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             setOnClickListener {
                 val text = inputPrompt.text.toString().trim()
                 if (text.isNotEmpty()) {
@@ -647,17 +701,20 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        inputBar.addView(inputPrompt)
-        inputBar.addView(btnSend)
+        pillBox.addView(inputPrompt)
+        pillBox.addView(btnSend)
+        inputWrapper.addView(pillBox)
 
         mainColumn.addView(topBar)
+        mainColumn.addView(divider)
         mainColumn.addView(chatScrollView)
-        mainColumn.addView(inputBar)
+        mainColumn.addView(inputWrapper)
 
+        // Silliq yon menyu (Drawer)
         val drawerPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(28, 52, 28, 32)
-            setBackgroundColor(Color.parseColor("#111622"))
+            setPadding(dp(18), dp(28), dp(18), dp(20))
+            setBackgroundColor(Color.parseColor("#0E131F"))
             val lp = DrawerLayout.LayoutParams(
                 (resources.displayMetrics.widthPixels * 0.78).toInt(),
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -668,9 +725,9 @@ class MainActivity : AppCompatActivity() {
 
         val drawerHeader = TextView(this).apply {
             text = "FocusLock AI"
-            textSize = 22f
+            textSize = 20f
             setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
+            setTextColor(Color.parseColor("#F8FAFC"))
         }
 
         val userEmail = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
@@ -679,54 +736,43 @@ class MainActivity : AppCompatActivity() {
         val drawerSub = TextView(this).apply {
             text = userEmail
             textSize = 12f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 6, 0, 24)
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(0, dp(2), 0, dp(18))
         }
 
-        val btnNewChat = Button(this).apply {
-            text = "+ Yangi dars chati"
-            textSize = 14f
-            setTypeface(typeface, Typeface.BOLD)
-            setTextColor(Color.WHITE)
-            background = cardDrawable("#2563EB", "#3B82F6", 20f)
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 108)
-            lp.bottomMargin = 20
+        val btnNewChat = makeSmoothButton("+ Yangi dars chati", "#2563EB", "#3B82F6", Color.WHITE, 14f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(46))
+            lp.bottomMargin = dp(18)
             layoutParams = lp
             setOnClickListener {
                 drawerLayout.closeDrawers()
-                promptNewChatSubject()
+                showSmoothNewChatDialog()
             }
         }
 
         val chatsLabel = TextView(this).apply {
-            text = "Saqlangan chatlar"
-            textSize = 13f
-            setTextColor(Color.parseColor("#94A3B8"))
-            setPadding(0, 0, 0, 12)
+            text = "TARIX"
+            textSize = 11f
+            letterSpacing = 0.12f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(4), 0, 0, dp(10))
         }
 
-        drawerListView = ListView(this).apply {
+        val drawerScroll = ScrollView(this).apply {
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            dividerHeight = 8
-            setOnItemClickListener { _, _, position, _ ->
-                if (position in sessions.indices) {
-                    val chosen = sessions[position]
-                    currentChatId = chosen.id
-                    currentSubject = chosen.subject
-                    getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
-                        .edit().putString("subject", currentSubject).apply()
-                    subjectBadge.text = "Fan: $currentSubject"
-                    loadMessagesForChat(currentChatId)
-                    drawerLayout.closeDrawers()
-                }
-            }
         }
+
+        sessionsContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        drawerScroll.addView(sessionsContainer)
 
         drawerPanel.addView(drawerHeader)
         drawerPanel.addView(drawerSub)
         drawerPanel.addView(btnNewChat)
         drawerPanel.addView(chatsLabel)
-        drawerPanel.addView(drawerListView)
+        drawerPanel.addView(drawerScroll)
 
         drawerLayout.addView(mainColumn)
         drawerLayout.addView(drawerPanel)
@@ -741,46 +787,93 @@ class MainActivity : AppCompatActivity() {
         uiHandler.post(timerRunnable)
     }
 
-    private fun promptNewChatSubject() {
-        val presets = arrayOf("Turk tili", "Ingliz tili", "Matematika", "Dasturlash", "Tarix", "Boshqa fan...")
-        val container = LinearLayout(this).apply {
+    private fun showSmoothNewChatDialog() {
+        val dialog = createStyledDialog()
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 24, 40, 12)
+            setPadding(dp(22), dp(22), dp(22), dp(20))
+            background = roundRect("#121826", "#243044", 22f)
         }
-        val spinner = Spinner(this)
-        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, presets)
+
+        val title = TextView(this).apply {
+            text = "Yangi dars chati"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+
+        val sub = TextView(this).apply {
+            text = "Qaysi fan yoki mavzu bo'yicha shug'ullanasiz?"
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(0, dp(4), 0, dp(16))
+        }
+
+        val presets = arrayOf("Turk tili", "Ingliz tili", "Matematika", "Dasturlash", "Tarix", "Boshqa fan...")
+        val spinner = Spinner(this).apply {
+            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, presets)
+            background = roundRect("#0B0F19", "#243044", 12f)
+            setPadding(dp(12), dp(8), dp(12), dp(8))
+        }
 
         val customInput = EditText(this).apply {
-            hint = "O'z faningizni yozing..."
+            hint = "Fan nomini yozing..."
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
             visibility = View.GONE
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundRect("#0B0F19", "#243044", 12f)
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 20
+            lp.topMargin = dp(12)
             layoutParams = lp
         }
 
         spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
             override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                (view as? TextView)?.setTextColor(Color.WHITE)
                 customInput.visibility = if (pos == presets.lastIndex) View.VISIBLE else View.GONE
             }
             override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
         }
 
-        container.addView(spinner)
-        container.addView(customInput)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(20)
+            layoutParams = lp
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Yangi chat — fan tanlang")
-            .setView(container)
-            .setPositiveButton("Yaratish") { _, _ ->
+        val btnCancel = makeSmoothButton("Bekor", "#1A2234", "#28354D", Color.parseColor("#94A3B8"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.rightMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val btnCreate = makeSmoothButton("Boshlash", "#2563EB", "#3B82F6", Color.WHITE, 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.leftMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener {
                 val selected = if (spinner.selectedItemPosition == presets.lastIndex) {
                     customInput.text.toString().trim().ifEmpty { "Umumiy dars" }
                 } else {
                     presets[spinner.selectedItemPosition]
                 }
+                dialog.dismiss()
                 createNewChatSession(selected)
             }
-            .setNegativeButton("Bekor", null)
-            .show()
+        }
+
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnCreate)
+        card.addView(title)
+        card.addView(sub)
+        card.addView(spinner)
+        card.addView(customInput)
+        card.addView(btnRow)
+        dialog.setContentView(card)
+        dialog.show()
     }
 
     private fun createNewChatSession(subject: String) {
@@ -796,9 +889,9 @@ class MainActivity : AppCompatActivity() {
         currentSubject = subject
         getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
             .edit().putString("subject", subject).apply()
-        subjectBadge.text = "Fan: $currentSubject"
+        subjectTitle.text = currentSubject
 
-        val greeting = "Salom! **$currentSubject** bo'yicha dars chatiga xush kelibsiz. 'Dars boshlaymiz' deb yozing — vazifani 85%+ bajarsangiz, chalg'ituvchi ilovalar 45 daqiqaga ochiladi."
+        val greeting = "Salom! **$currentSubject** bo'yicha dars chatiga xush kelibsiz. 'Dars boshlaymiz' deb yozing — vazifani 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
         saveMessage(newId, "assistant", greeting)
         refreshDrawerSessions()
         loadMessagesForChat(newId)
@@ -810,7 +903,7 @@ class MainActivity : AppCompatActivity() {
             if (cursor.moveToFirst()) {
                 currentChatId = cursor.getLong(0)
                 currentSubject = cursor.getString(1)
-                subjectBadge.text = "Fan: $currentSubject"
+                subjectTitle.text = currentSubject
                 return
             }
         }
@@ -819,19 +912,58 @@ class MainActivity : AppCompatActivity() {
 
     private fun refreshDrawerSessions() {
         val list = mutableListOf<ChatSession>()
-        val labels = mutableListOf<String>()
         val db = dbHelper.readableDatabase
         db.rawQuery("SELECT id, title, subject FROM chats ORDER BY id DESC", null).use { cursor ->
             while (cursor.moveToNext()) {
-                val id = cursor.getLong(0)
-                val title = cursor.getString(1)
-                val subj = cursor.getString(2)
-                list.add(ChatSession(id, title, subj))
-                labels.add("$title ($subj)")
+                list.add(ChatSession(cursor.getLong(0), cursor.getString(1), cursor.getString(2)))
             }
         }
         sessions = list
-        drawerListView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+        sessionsContainer.removeAllViews()
+
+        list.forEach { session ->
+            val isActive = session.id == currentChatId
+            val item = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(14), dp(12), dp(14), dp(12))
+                background = roundRect(
+                    if (isActive) "#172554" else "#131926",
+                    if (isActive) "#2563EB" else "#1E293B",
+                    14f
+                )
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.bottomMargin = dp(8)
+                layoutParams = lp
+                setOnClickListener {
+                    currentChatId = session.id
+                    currentSubject = session.subject
+                    getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+                        .edit().putString("subject", currentSubject).apply()
+                    subjectTitle.text = currentSubject
+                    loadMessagesForChat(currentChatId)
+                    refreshDrawerSessions()
+                    drawerLayout.closeDrawers()
+                }
+            }
+
+            val tvTitle = TextView(this).apply {
+                text = session.title
+                textSize = 14f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.parseColor("#F8FAFC"))
+            }
+
+            val tvSub = TextView(this).apply {
+                text = session.subject
+                textSize = 11f
+                setTextColor(if (isActive) Color.parseColor("#93C5FD") else Color.parseColor("#64748B"))
+                setPadding(0, dp(2), 0, 0)
+            }
+
+            item.addView(tvTitle)
+            item.addView(tvSub)
+            sessionsContainer.addView(item)
+        }
     }
 
     private fun saveMessage(chatId: Long, role: String, content: String) {
@@ -853,7 +985,7 @@ class MainActivity : AppCompatActivity() {
             arrayOf(chatId.toString())
         ).use { cursor ->
             while (cursor.moveToNext()) {
-                appendBubble(cursor.getString(0), cursor.getString(1))
+                appendBubble(cursor.getString(0), cursor.getString(1), animate = false)
             }
         }
         chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
@@ -880,44 +1012,122 @@ class MainActivity : AppCompatActivity() {
         return arr
     }
 
-    private fun appendBubble(role: String, text: String) {
+    private fun appendBubble(role: String, text: String, animate: Boolean = true) {
         val isUser = role == "user"
         val wrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = if (isUser) Gravity.END else Gravity.START
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 10
-            lp.bottomMargin = 10
+            lp.topMargin = dp(4)
+            lp.bottomMargin = dp(6)
             layoutParams = lp
+        }
+
+        val bubbleBg = GradientDrawable().apply {
+            setColor(Color.parseColor(if (isUser) "#2563EB" else "#131926"))
+            setStroke(2, Color.parseColor(if (isUser) "#3B82F6" else "#202B3D"))
+            val r = dpf(18f)
+            val tail = dpf(5f)
+            cornerRadii = if (isUser) {
+                floatArrayOf(r, r, r, r, tail, tail, r, r)
+            } else {
+                floatArrayOf(r, r, r, r, r, r, tail, tail)
+            }
         }
 
         val tv = TextView(this).apply {
             textSize = 15f
-            setTextColor(Color.WHITE)
-            setPadding(30, 22, 30, 22)
-            background = if (isUser) {
-                cardDrawable("#2563EB", "#3B82F6", 24f)
-            } else {
-                cardDrawable("#151C2C", "#243047", 24f)
-            }
-            val lp = LinearLayout.LayoutParams(
+            setLineSpacing(dpf(2f), 1.05f)
+            setTextColor(Color.parseColor("#F8FAFC"))
+            setPadding(dp(15), dp(11), dp(15), dp(11))
+            background = bubbleBg
+            maxWidth = (resources.displayMetrics.widthPixels * 0.78).toInt()
+            layoutParams = LinearLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT,
                 ViewGroup.LayoutParams.WRAP_CONTENT
             )
-            lp.width = (resources.displayMetrics.widthPixels * 0.80).toInt()
-            layoutParams = lp
         }
 
         val cleanText = text.replace("[UNLOCK]", "").trim()
         markwon.setMarkdown(tv, cleanText)
         wrapper.addView(tv)
+
+        if (animate) {
+            wrapper.alpha = 0f
+            wrapper.translationY = dpf(8f)
+            chatContainer.addView(wrapper)
+            wrapper.animate().alpha(1f).translationY(0f).setDuration(180L).start()
+        } else {
+            chatContainer.addView(wrapper)
+        }
+        chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun showTypingIndicator() {
+        removeTypingIndicator()
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.START
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(4)
+            lp.bottomMargin = dp(6)
+            layoutParams = lp
+        }
+        val tv = TextView(this).apply {
+            text = "AI yozmoqda..."
+            textSize = 13f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(14), dp(10), dp(14), dp(10))
+            background = roundRect("#131926", "#202B3D", 16f)
+        }
+        wrapper.addView(tv)
+        typingBubble = wrapper
         chatContainer.addView(wrapper)
         chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
     }
 
+    private fun removeTypingIndicator() {
+        typingBubble?.let { chatContainer.removeView(it) }
+        typingBubble = null
+    }
+
+    private fun resolveAvailableGroqModel(apiKey: String): String {
+        val req = Request.Builder()
+            .url("https://api.groq.com/openai/v1/models")
+            .addHeader("Authorization", "Bearer $apiKey")
+            .get()
+            .build()
+
+        http.newCall(req).execute().use { resp ->
+            val body = resp.body?.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = JSONObject(body).optJSONObject("error")?.optString("message")
+                throw Exception(msg ?: "Groq API kaliti noto'g'ri yoki muddati tugagan")
+            }
+            val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
+            val available = mutableListOf<String>()
+            for (i in 0 until data.length()) {
+                val id = data.getJSONObject(i).optString("id", "")
+                if (id.isNotBlank() && !id.contains("whisper") && !id.contains("guard") && !id.contains("tts")) {
+                    available.add(id)
+                }
+            }
+            val preferred = listOf(
+                "llama-3.3-70b-versatile",
+                "llama-3.1-8b-instant",
+                "gemma2-9b-it",
+                "mixtral-8x7b-32768"
+            )
+            return preferred.firstOrNull { it in available }
+                ?: available.firstOrNull()
+                ?: throw Exception("Bu Groq kalitida faol chat modeli topilmadi")
+        }
+    }
+
     private fun sendUserMessage(text: String) {
         saveMessage(currentChatId, "user", text)
-        appendBubble("user", text)
+        appendBubble("user", text, animate = true)
+        showTypingIndicator()
 
         val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
         val provider = prefs.getString("provider", "groq") ?: "groq"
@@ -927,10 +1137,11 @@ class MainActivity : AppCompatActivity() {
             try {
                 val replyRaw = withContext(Dispatchers.IO) {
                     if (provider.equals("groq", ignoreCase = true) && customApiKey.isNotBlank()) {
+                        val activeModel = resolveAvailableGroqModel(customApiKey)
                         val msgs = JSONArray()
                         msgs.put(JSONObject().apply {
                             put("role", "system")
-                            put("content", "Sen $currentSubject bo'yicha qat'iy va foydali AI ustozsan. O'zbek tilida javob ber. Foydalanuvchi dars vazifasini 85%+ to'g'ri bajarsa, javob oxiriga [UNLOCK] yoz.")
+                            put("content", "Sen $currentSubject bo'yicha qat'iy va foydali AI ustozsan. O'zbek tilida qisqa va aniq javob ber. Foydalanuvchi dars vazifasini 85%+ to'g'ri bajarsa, javob oxiriga [UNLOCK] yoz.")
                         })
                         val recent = getRecentMessages(currentChatId)
                         for (i in 0 until recent.length()) {
@@ -938,7 +1149,7 @@ class MainActivity : AppCompatActivity() {
                         }
 
                         val bodyJson = JSONObject().apply {
-                            put("model", "llama-3.1-8b-instant")
+                            put("model", activeModel)
                             put("messages", msgs)
                             put("temperature", 0.7)
                         }.toString().toRequestBody("application/json".toMediaType())
@@ -987,21 +1198,22 @@ class MainActivity : AppCompatActivity() {
                     }
                 }
 
+                removeTypingIndicator()
                 saveMessage(currentChatId, "assistant", replyRaw)
-                appendBubble("assistant", replyRaw)
+                appendBubble("assistant", replyRaw, animate = true)
 
                 if (replyRaw.contains("[UNLOCK]")) {
                     grantTemporaryUnlock(45)
                 }
             } catch (e: Exception) {
-                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}. Agar AI ishlamayotgan bo'lsa, Sozlamalar -> Oflayn mini-test orqali ilovalarni vaqtincha ochishingiz mumkin."
-                
-                appendBubble("assistant", errMsg)
+                removeTypingIndicator()
+                val errMsg = "Xatolik: ${e.message ?: "Server bilan bog'lanib bo'lmadi"}. Sozlamalar -> Oflayn mini-test orqali ilovalarni ochishingiz mumkin."
+                appendBubble("assistant", errMsg, animate = true)
             }
         }
     }
 
-    private fun openOfflineFallbackQuiz() {
+    private fun showSmoothOfflineQuiz() {
         val questions = listOf(
             Triple("Turkcha 'Kitap' so'zining ma'nosi nima?", "kitob", "Masalan: kitob"),
             Triple("Turkcha 'Okul' so'zining ma'nosi nima?", "maktab", "Masalan: maktab"),
@@ -1011,25 +1223,72 @@ class MainActivity : AppCompatActivity() {
         ).shuffled()
 
         val q = questions.first()
-        val input = EditText(this).apply {
-            hint = q.third
-            setPadding(32, 24, 32, 24)
+        val dialog = createStyledDialog()
+        val card = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(22), dp(22), dp(22), dp(20))
+            background = roundRect("#121826", "#243044", 22f)
         }
 
-        AlertDialog.Builder(this)
-            .setTitle("Oflayn tezkor test (AI ishlamaganda)")
-            .setMessage(q.first)
-            .setView(input)
-            .setPositiveButton("Tekshirish") { _, _ ->
+        val title = TextView(this).apply {
+            text = "Oflayn tezkor test"
+            textSize = 18f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+
+        val questionTv = TextView(this).apply {
+            text = q.first
+            textSize = 15f
+            setTextColor(Color.parseColor("#CBD5E1"))
+            setPadding(0, dp(10), 0, dp(16))
+        }
+
+        val input = EditText(this).apply {
+            hint = q.third
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(14), dp(12), dp(14), dp(12))
+            background = roundRect("#0B0F19", "#243044", 12f)
+        }
+
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(18)
+            layoutParams = lp
+        }
+
+        val btnCancel = makeSmoothButton("Bekor", "#1A2234", "#28354D", Color.parseColor("#94A3B8"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.rightMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val btnCheck = makeSmoothButton("Tekshirish", "#059669", "#10B981", Color.WHITE, 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.leftMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener {
                 val ans = input.text.toString().trim().lowercase()
                 if (ans == q.second) {
+                    dialog.dismiss()
                     grantTemporaryUnlock(20)
                 } else {
-                    Toast.makeText(this, "Noto'g'ri javob! Qayta urinib ko'ring.", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Noto'g'ri javob!", Toast.LENGTH_SHORT).show()
                 }
             }
-            .setNegativeButton("Bekor", null)
-            .show()
+        }
+
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnCheck)
+        card.addView(title)
+        card.addView(questionTv)
+        card.addView(input)
+        card.addView(btnRow)
+        dialog.setContentView(card)
+        dialog.show()
     }
 
     private fun grantTemporaryUnlock(minutes: Int) {
@@ -1051,92 +1310,183 @@ class MainActivity : AppCompatActivity() {
         val remainingMs = unlockUntil - System.currentTimeMillis()
         if (remainingMs > 0L) {
             val mins = (remainingMs / 60_000L) + 1
-            statusText.text = "🔓 Ochiq ($mins daq qoldi)"
-            statusText.setTextColor(Color.parseColor("#34D399"))
+            statusPill.text = "● Ochiq • $mins daq qoldi"
+            statusPill.setTextColor(Color.parseColor("#34D399"))
         } else {
-            statusText.text = "🔒 Qulflangan (Dars kerak)"
-            statusText.setTextColor(Color.parseColor("#F87171"))
+            statusPill.text = "● Qulflangan • Dars kerak"
+            statusPill.setTextColor(Color.parseColor("#F87171"))
         }
     }
 
-    private fun openSettingsDialog() {
+    private fun showSmoothSettingsDialog() {
         val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
-        val view = LinearLayout(this).apply {
+        val dialog = createStyledDialog()
+
+        val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            setPadding(40, 24, 40, 16)
+            setPadding(dp(22), dp(22), dp(22), dp(20))
+            background = roundRect("#121826", "#243044", 22f)
         }
 
-        val subjectEt = EditText(this).apply {
-            hint = "Asosiy fan (masalan: Turk tili)"
-            setText(prefs.getString("subject", currentSubject))
+        val title = TextView(this).apply {
+            text = "Sozlamalar"
+            textSize = 19f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            setPadding(0, 0, 0, dp(16))
         }
 
-        val providerEt = EditText(this).apply {
-            hint = "AI provayder (groq, openai, gemini)"
-            setText(prefs.getString("provider", "groq"))
-        }
+        val lblSubj = makeFieldLabel("Asosiy fan")
+        val subjectEt = makeStyledInput("Masalan: Turk tili", prefs.getString("subject", currentSubject) ?: "")
 
-        val keyEt = EditText(this).apply {
-            hint = "Groq API Key (gsk_...)"
-            setText(prefs.getString("custom_api_key", ""))
-        }
+        val lblProv = makeFieldLabel("AI provayder")
+        val providerEt = makeStyledInput("groq / openai / gemini", prefs.getString("provider", "groq") ?: "groq")
 
-        val btnOfflineTest = Button(this).apply {
-            text = "OFLAYN MINI-TEST (AI ishlamasa)"
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 16
+        val lblKey = makeFieldLabel("Groq API kalit")
+        val keyEt = makeStyledInput("gsk_...", prefs.getString("custom_api_key", "") ?: "")
+
+        val btnOfflineTest = makeSmoothButton("Oflayn mini-test (AI ishlamasa)", "#162033", "#2A3B59", Color.parseColor("#38BDF8"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+            lp.topMargin = dp(16)
             layoutParams = lp
-            setOnClickListener { openOfflineFallbackQuiz() }
+            setOnClickListener {
+                dialog.dismiss()
+                showSmoothOfflineQuiz()
+            }
         }
 
-        val btnLockNow = Button(this).apply {
-            text = "HOZIR QULFLASH (Taymerni tugatish)"
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 10
+        val btnLockNow = makeSmoothButton("Hozir qulflash (Taymerni tugatish)", "#162033", "#2A3B59", Color.parseColor("#FBBF24"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+            lp.topMargin = dp(8)
             layoutParams = lp
             setOnClickListener {
                 prefs.edit().putLong("unlock_until", 0L).apply()
                 refreshStatusBadge()
                 startMonitoringServiceIfPermitted()
-                Toast.makeText(this@MainActivity, "Bloklash rejimi faollashtirildi", Toast.LENGTH_SHORT).show()
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Bloklash rejimi yoqildi", Toast.LENGTH_SHORT).show()
             }
         }
 
-        val btnLogout = Button(this).apply {
-            text = "AKKAUNTDAN CHIQISH"
-            setTextColor(Color.parseColor("#EF4444"))
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 10
+        val btnLogout = makeSmoothButton("Akkauntdan chiqish", "#2A1215", "#7F1D1D", Color.parseColor("#F87171"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(44))
+            lp.topMargin = dp(8)
             layoutParams = lp
             setOnClickListener {
+                dialog.dismiss()
                 prefs.edit().remove("access_token").apply()
                 finishAffinity()
                 startActivity(Intent(this@MainActivity, MainActivity::class.java))
             }
         }
 
-        view.addView(subjectEt)
-        view.addView(providerEt)
-        view.addView(keyEt)
-        view.addView(btnOfflineTest)
-        view.addView(btnLockNow)
-        view.addView(btnLogout)
+        val btnRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = dp(18)
+            layoutParams = lp
+        }
 
-        AlertDialog.Builder(this)
-            .setTitle("Sozlamalar")
-            .setView(view)
-            .setPositiveButton("Saqlash") { _, _ ->
+        val btnCancel = makeSmoothButton("Bekor", "#1A2234", "#28354D", Color.parseColor("#94A3B8"), 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.rightMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        val btnSave = makeSmoothButton("Saqlash", "#2563EB", "#3B82F6", Color.WHITE, 12f).apply {
+            val lp = LinearLayout.LayoutParams(0, dp(44), 1f)
+            lp.leftMargin = dp(8)
+            layoutParams = lp
+            setOnClickListener {
                 val newSubj = subjectEt.text.toString().trim().ifEmpty { "Turk tili" }
                 currentSubject = newSubj
-                subjectBadge.text = "Fan: $currentSubject"
+                subjectTitle.text = currentSubject
                 prefs.edit()
                     .putString("subject", newSubj)
                     .putString("provider", providerEt.text.toString().trim().ifEmpty { "groq" })
                     .putString("custom_api_key", keyEt.text.toString().trim())
                     .apply()
+                dialog.dismiss()
+                Toast.makeText(this@MainActivity, "Saqlandi", Toast.LENGTH_SHORT).show()
             }
-            .setNegativeButton("Bekor", null)
-            .show()
+        }
+
+        btnRow.addView(btnCancel)
+        btnRow.addView(btnSave)
+
+        card.addView(title)
+        card.addView(lblSubj)
+        card.addView(subjectEt)
+        card.addView(lblProv)
+        card.addView(providerEt)
+        card.addView(lblKey)
+        card.addView(keyEt)
+        card.addView(btnOfflineTest)
+        card.addView(btnLockNow)
+        card.addView(btnLogout)
+        card.addView(btnRow)
+
+        dialog.setContentView(card)
+        dialog.show()
+    }
+
+    private fun createStyledDialog(): Dialog {
+        return Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window?.setLayout(
+                (resources.displayMetrics.widthPixels * 0.90).toInt(),
+                WindowManager.LayoutParams.WRAP_CONTENT
+            )
+        }
+    }
+
+    private fun makeFieldLabel(label: String): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 12f
+            setTextColor(Color.parseColor("#94A3B8"))
+            setPadding(dp(2), dp(10), 0, dp(4))
+        }
+    }
+
+    private fun makeStyledInput(hintText: String, value: String): EditText {
+        return EditText(this).apply {
+            hint = hintText
+            setText(value)
+            textSize = 14f
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#64748B"))
+            setPadding(dp(14), dp(11), dp(14), dp(11))
+            background = roundRect("#0B0F19", "#243044", 12f)
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+    }
+
+    private fun makeSmoothButton(
+        label: String,
+        fillHex: String,
+        strokeHex: String,
+        textColor: Int,
+        radiusDp: Float
+    ): TextView {
+        return TextView(this).apply {
+            text = label
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(textColor)
+            gravity = Gravity.CENTER
+            background = roundRect(fillHex, strokeHex, radiusDp)
+        }
+    }
+
+    private fun roundRect(fillHex: String, strokeHex: String, radiusDp: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            cornerRadius = dpf(radiusDp)
+            setStroke(2, Color.parseColor(strokeHex))
+        }
     }
 
     private fun hasAllRequiredPermissions(): Boolean {
@@ -1221,14 +1571,6 @@ class MainActivity : AppCompatActivity() {
             if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
                 ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
             }
-        }
-    }
-
-    private fun cardDrawable(fillHex: String, strokeHex: String, radiusPx: Float): GradientDrawable {
-        return GradientDrawable().apply {
-            setColor(Color.parseColor(fillHex))
-            cornerRadius = radiusPx
-            setStroke(2, Color.parseColor(strokeHex))
         }
     }
 
