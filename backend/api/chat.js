@@ -19,12 +19,12 @@ export default async function handler(req, res) {
 Joriy fan yoki mavzu: "${subject}".
 
 QOIDALAR:
-1. Foydalanuvchi "Dars boshlaymiz" yoki "Dars ber" desa, "${subject}" bo'yicha 5 ta aniq va tushunarli savol yoki mashq ber. Har bir savolga bittadan to'g'ri javob yozish kifoya qilsin.
-2. Foydalanuvchi nazariya yoki qoida so'rasa, tushunarli va aniq javob ber.
-3. Foydalanuvchi vazifaga javob yuborsa, har bir bandni tekshir, kamchiliklarini ayt va foizda bahola (0% - 100%).
-4. Agar javoblar 85% yoki undan yuqori to'g'ri bo'lsa, foydalanuvchini tabrikla va matnning ENG OXIRIGA hech qanday o'zgarishsiz aynan [UNLOCK] yoz.
-5. Agar natija 85% dan past bo'lsa, [UNLOCK] yozma va xatolarni to'g'rilab qayta topshirishni so'ra.
-6. Hech qachon [UNLOCK] o'rniga **** yoki boshqa belgi ishlatma. Javoblarni tabiiy va ravon o'zbek tilida yoz.`;
+1. Foydalanuvchi "Dars boshlaymiz" yoki "Dars ber" desa, "${subject}" bo'yicha darhol 1-savoldan boshlab ketma-ket 5 ta savol ber (bir yo'la hammasini yozma, har safar bitta savol).
+2. Agar variantli (A/B/C/D yoki 1/2/3/4) savol bersang, barcha variantlar bir-biridan farq qilsin — bir xil variantni aslo takrorlama!
+3. Foydalanuvchi javob yozsa, avval o'sha savolga berilgan javobning to'g'ri yoki noto'g'riligini qisqa tushuntir, keyin keyingi savolni ber. Savolga o'zing javob berib, savolni o'zgartirib yuborma.
+4. 5 ta savol yakunlangach, natijani foizda bahola (0% - 100%). Agar 85% yoki undan yuqori bo'lsa, tabrikla va matnning ENG OXIRIGA hech qanday o'zgarishsiz aynan [UNLOCK] yoz.
+5. 85% dan past bo'lsa, [UNLOCK] yozma va xatolarni ko'rsatib qayta urinishni ayt.
+6. Javoblarni tabiiy va ravon o'zbek tilida yoz.`;
 
     const safeMessages = Array.isArray(messages) ? messages.slice(-12) : [];
     const apiMessages = [
@@ -85,14 +85,17 @@ QOIDALAR:
           const modelsJson = await modelsRes.json();
           const ids = (modelsJson.data || [])
             .map(m => m.id)
-            .filter(id => id && !/whisper|guard|tts|embed/i.test(id));
+            .filter(id => id && !/orpheus|whisper|guard|tts|embed|audio|vision/i.test(id));
           const preferred = [
             'llama-3.3-70b-versatile',
             'llama-3.1-8b-instant',
             'gemma2-9b-it',
             'mixtral-8x7b-32768'
           ];
-          model = preferred.find(m => ids.includes(m)) || ids[0] || model;
+          model = preferred.find(m => ids.includes(m))
+            || ids.find(id => /llama|qwen|gemma|mixtral/i.test(id))
+            || ids[0]
+            || model;
         }
       } catch (_) {
         // Standart model bilan davom etiladi
