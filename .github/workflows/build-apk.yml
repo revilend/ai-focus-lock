@@ -25,6 +25,7 @@ jobs:
         run: |
           python make_app.py
           python make_ui.py
+          python -c "p='app/src/main/java/uz/revilend/aifocuslock/MainActivity.kt'; t=open(p,encoding='utf-8').read().replace('\"Dars boshlaymiz\"', \"'Dars boshlaymiz'\"); open(p,'w',encoding='utf-8').write(t)"
           mkdir -p app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26 app/src/main/res/values
           cat << 'EOF' > app/src/main/res/drawable/ic_launcher_fg.xml
           <vector xmlns:android="http://schemas.android.com/apk/res/android"
@@ -107,4 +108,3 @@ jobs:
           files: |
             **/build/outputs/apk/release/*.apk
             **/build/outputs/bundle/release/*.aab
-            
