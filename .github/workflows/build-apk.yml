@@ -32,6 +32,9 @@ jobs:
           distribution: 'temurin'
           java-version: '17'
 
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+
       - name: Decode Keystore
         env:
           KEYSTORE_BASE64: ${{ secrets.KEYSTORE_BASE64 }}
@@ -46,16 +49,23 @@ jobs:
           KEY_ALIAS: ${{ secrets.KEY_ALIAS }}
           KEY_PASSWORD: ${{ secrets.KEY_PASSWORD }}
         run: |
-          chmod +x gradlew
-          ./gradlew assembleRelease bundleRelease
+          GRADLEW=$(find . -maxdepth 3 -name "gradlew" | head -n 1)
+          if [ -n "$GRADLEW" ]; then
+            DIR=$(dirname "$GRADLEW")
+            [ -f release.jks ] && [ "$DIR" != "." ] && cp release.jks "$DIR/"
+            chmod +x "$GRADLEW"
+            (cd "$DIR" && ./gradlew assembleRelease bundleRelease)
+          else
+            gradle assembleRelease bundleRelease
+          fi
 
       - name: Upload Artifact
         uses: actions/upload-artifact@v4
         with:
           name: FocusLock-AI-Release-v1.0.2
           path: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
+            **/build/outputs/apk/release/*.apk
+            **/build/outputs/bundle/release/*.aab
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
@@ -63,6 +73,6 @@ jobs:
           tag_name: v1.0.2
           name: FocusLock AI v1.0.2
           files: |
-            app/build/outputs/apk/release/app-release.apk
-            app/build/outputs/bundle/release/app-release.aab
+            **/build/outputs/apk/release/*.apk
+            **/build/outputs/bundle/release/*.aab
             
