@@ -250,7 +250,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "Qisqa dars vazifasini bajaring va chalg'ituvchi ilovalarni oching."
+            text = "Yangi mavzularni o'rganing, mashq bajaring va chalg'ituvchi ilovalarni oching."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -669,7 +669,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         inputPrompt = EditText(this).apply {
-            hint = "'Dars boshlaymiz' deb yozing..."
+            hint = "Mavzu so'rang yoki 'Dars boshlaymiz' yozing..."
             setTextColor(Color.parseColor("#F8FAFC"))
             setHintTextColor(Color.parseColor("#64748B"))
             textSize = 15f
@@ -885,7 +885,7 @@ class MainActivity : AppCompatActivity() {
             .edit().putString("subject", subject).apply()
         subjectTitle.text = currentSubject
 
-        val greeting = "Salom! **$currentSubject** bo'yicha dars chatiga xush kelibsiz. 'Dars boshlaymiz' deb yozing — vazifani 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
+        val greeting = "Salom! **$currentSubject** bo'yicha darsga xush kelibsiz. Biror mavzu yoki qoidani so'rab o'rganishingiz mumkin, tayyor bo'lganingizda esa **'Dars boshlaymiz'** deb yozing — 5 ta mashqni 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
         saveMessage(newId, "assistant", greeting)
         refreshDrawerSessions()
         loadMessagesForChat(newId)
@@ -989,7 +989,7 @@ class MainActivity : AppCompatActivity() {
         val arr = JSONArray()
         val db = dbHelper.readableDatabase
         db.rawQuery(
-            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 10",
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 12",
             arrayOf(chatId.toString())
         ).use { cursor ->
             val temp = mutableListOf<Pair<String, String>>()
@@ -1147,16 +1147,16 @@ class MainActivity : AppCompatActivity() {
                         val activeModel = resolveAvailableGroqModel(customApiKey)
                         val msgs = JSONArray()
                         msgs.put(JSONObject().apply {
+                            put("role", "system")
                             put(
                                 "content",
-                                "Sen FocusLock AI — foydalanuvchiga o'qishda yordam beradigan aqlli murabbiysan. Joriy fan: $currentSubject. " +
-                                    "QOIDALAR: 1) 'Dars boshlaymiz' desa, ketma-ket 5 ta savol ber (har safar bitta savol). " +
-                                    "2) Variantli savol bersang, barcha variantlar har xil bo'lsin — bir xil variantni aslo takrorlama. " +
-                                    "3) Foydalanuvchi javob bersa, avval to'g'ri yoki noto'g'riligini qisqa ayt, keyin keyingi savolga o't. " +
-                                    "4) 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. " +
-                                    "5) Javoblarni tabiiy o'zbek tilida yoz."
+                                "Sen FocusLock AI — foydalanuvchiga ham yangi bilimlarni sodda qilib o'rgatadigan, ham bilimini mustahkamlaydigan shaxsiy AI ustozsan. Joriy fan: $currentSubject. " +
+                                    "QOIDALAR: 1) O'RGANISH REJIMI: Foydalanuvchi yangi mavzu, qoida, so'zlar yoki tushuncha so'rasa (masalan: 'geniş zaman nima', 'yangi so'zlar o'rgat', 'tushuntir'), avval mavzuni qisqa va hayotiy misollar bilan o'rgat, oxirida mustahkamlash uchun mashq boshlashni taklif qil. " +
+                                    "2) MASHQ REJIMI: 'Dars boshlaymiz', 'Mashq qilamiz' yoki 'Tayyorman' desa, o'rganilgan mavzu (yoki $currentSubject) bo'yicha ketma-ket 5 ta savol ber (har safar bitta savol). " +
+                                    "3) VARIANTLAR VA TEKSHIRISH: Variantli savol bersang, barcha variantlar bir-biridan farq qilsin — bir xil variantni aslo takrorlama. Foydalanuvchi javob yozsa, avval to'g'ri yoki noto'g'riligini qisqa tushuntir, keyin keyingi savolga o't. " +
+                                    "4) QULFDAN OCHISH: 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. 85% dan past bo'lsa [UNLOCK] yozma. " +
+                                    "5) Ravon va samimiy o'zbek tilida javob ber."
                             )
-                            put("role", "system")
                         })
                         val recent = getRecentMessages(currentChatId)
                         for (i in 0 until recent.length()) {
