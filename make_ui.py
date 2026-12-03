@@ -141,8 +141,6 @@ class MainActivity : AppCompatActivity() {
                 if (currentScreen != "workspace") {
                     showMainWorkspace()
                 }
-            } else if (currentScreen != "permissions") {
-                showPermissionsGateScreen()
             } else {
                 showPermissionsGateScreen()
             }
@@ -319,10 +317,17 @@ class MainActivity : AppCompatActivity() {
         currentScreen = "permissions"
         val hasUsage = hasUsageStatsPermission()
         val hasOverlay = hasOverlayPermission()
+        val isXiaomi = isXiaomiDevice()
+        val hasMiuiPopup = hasMiuiBackgroundPopupPermission()
+        val allGranted = hasAllRequiredPermissions()
+
+        val scroll = ScrollView(this).apply {
+            setBackgroundColor(Color.parseColor("#0B0E14"))
+        }
 
         val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
+            gravity = Gravity.CENTER_HORIZONTAL
             setPadding(48, 64, 48, 64)
             setBackgroundColor(Color.parseColor("#0B0E14"))
         }
@@ -343,11 +348,11 @@ class MainActivity : AppCompatActivity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "FocusLock AI ishlashi va chalg'ituvchi ilovalarni bloklashi uchun quyidagi 2 ta ruxsatni yoqing. Ruxsatlar berilmaguncha chat ochilmaydi."
+            text = "FocusLock AI ishlashi va chalg'ituvchi ilovalarni bloklashi uchun quyidagi ruxsatlarni yoqing. Ruxsatlar berilmaguncha chat ochilmaydi."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 0, 0, 36)
+            setPadding(0, 0, 0, 32)
         }
 
         val usageCard = buildPermissionCard(
@@ -373,25 +378,35 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        val miuiCard = if (isXiaomi) {
+            buildPermissionCard(
+                title = "3. Fonda qalqib chiquvchi oyna (Xiaomi)",
+                desc = "Boshqa ruxsatlar ichidan 'Fonda ishlayotganda qalqib chiquvchi oynalarni ko'rsatish'ni yoqing.",
+                granted = hasMiuiPopup
+            ) {
+                openMiuiPermissionsEditor()
+            }
+        } else null
+
         val btnCheck = Button(this).apply {
-            text = if (hasUsage && hasOverlay) "CHATGA O'TISH" else "RUXSATLARNI TEKSHIRISH"
+            text = if (allGranted) "CHATGA O'TISH" else "RUXSATLARNI TEKSHIRISH"
             textSize = 15f
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            background = if (hasUsage && hasOverlay) {
+            background = if (allGranted) {
                 cardDrawable("#10B981", "#34D399", 24f)
             } else {
                 cardDrawable("#2563EB", "#3B82F6", 24f)
             }
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 120)
-            lp.topMargin = 32
+            lp.topMargin = 24
             layoutParams = lp
             setOnClickListener {
                 if (hasAllRequiredPermissions()) {
                     startMonitoringServiceIfPermitted()
                     showMainWorkspace()
                 } else {
-                    Toast.makeText(this@MainActivity, "Ikkala ruxsatni ham yoqing!", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(this@MainActivity, "Barcha kerakli ruxsatlarni yoqing!", Toast.LENGTH_SHORT).show()
                     showPermissionsGateScreen()
                 }
             }
@@ -402,8 +417,10 @@ class MainActivity : AppCompatActivity() {
         root.addView(subtitle)
         root.addView(usageCard)
         root.addView(overlayCard)
+        miuiCard?.let { root.addView(it) }
         root.addView(btnCheck)
-        setContentView(root)
+        scroll.addView(root)
+        setContentView(scroll)
     }
 
     private fun buildPermissionCard(
@@ -548,8 +565,7 @@ class MainActivity : AppCompatActivity() {
             setImageResource(android.R.drawable.ic_menu_sort_by_size)
             setColorFilter(Color.parseColor("#E2E8F0"))
             background = cardDrawable("#1E293B", "#334155", 16f)
-            val lp = LinearLayout.LayoutParams(96, 96)
-            layoutParams = lp
+            layoutParams = LinearLayout.LayoutParams(96, 96)
             setOnClickListener { drawerLayout.openDrawer(Gravity.LEFT) }
         }
 
@@ -579,8 +595,7 @@ class MainActivity : AppCompatActivity() {
             setImageResource(android.R.drawable.ic_menu_preferences)
             setColorFilter(Color.parseColor("#E2E8F0"))
             background = cardDrawable("#1E293B", "#334155", 16f)
-            val lp = LinearLayout.LayoutParams(96, 96)
-            layoutParams = lp
+            layoutParams = LinearLayout.LayoutParams(96, 96)
             setOnClickListener { openSettingsDialog() }
         }
 
@@ -589,8 +604,7 @@ class MainActivity : AppCompatActivity() {
         topBar.addView(btnSettings)
 
         chatScrollView = ScrollView(this).apply {
-            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
-            layoutParams = lp
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
             setPadding(24, 16, 24, 16)
         }
 
@@ -980,10 +994,41 @@ class MainActivity : AppCompatActivity() {
                     grantTemporaryUnlock(45)
                 }
             } catch (e: Exception) {
-                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}"
+                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}\n\nAgar AI ishlamayotgan bo'lsa, Sozlamalar -> Oflayn mini-test orqali ilovalarni vaqtincha ochishingiz mumkin."
                 appendBubble("assistant", errMsg)
             }
         }
+    }
+
+    private fun openOfflineFallbackQuiz() {
+        val questions = listOf(
+            Triple("Turkcha 'Kitap' so'zining ma'nosi nima?", "kitob", "Masalan: kitob"),
+            Triple("Turkcha 'Okul' so'zining ma'nosi nima?", "maktab", "Masalan: maktab"),
+            Triple("17 + 28 = ?", "45", "Son kiriting"),
+            Triple("Inglizcha 'Focus' so'zi nima degani?", "diqqat", "Masalan: diqqat"),
+            Triple("12 x 6 = ?", "72", "Son kiriting")
+        ).shuffled()
+
+        val q = questions.first()
+        val input = EditText(this).apply {
+            hint = q.third
+            setPadding(32, 24, 32, 24)
+        }
+
+        AlertDialog.Builder(this)
+            .setTitle("Oflayn tezkor test (AI ishlamaganda)")
+            .setMessage(q.first)
+            .setView(input)
+            .setPositiveButton("Tekshirish") { _, _ ->
+                val ans = input.text.toString().trim().lowercase()
+                if (ans == q.second) {
+                    grantTemporaryUnlock(20)
+                } else {
+                    Toast.makeText(this, "Noto'g'ri javob! Qayta urinib ko'ring.", Toast.LENGTH_SHORT).show()
+                }
+            }
+            .setNegativeButton("Bekor", null)
+            .show()
     }
 
     private fun grantTemporaryUnlock(minutes: Int) {
@@ -1035,10 +1080,18 @@ class MainActivity : AppCompatActivity() {
             setText(prefs.getString("custom_api_key", ""))
         }
 
+        val btnOfflineTest = Button(this).apply {
+            text = "OFLAYN MINI-TEST (AI ishlamasa)"
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = 16
+            layoutParams = lp
+            setOnClickListener { openOfflineFallbackQuiz() }
+        }
+
         val btnLockNow = Button(this).apply {
             text = "HOZIR QULFLASH (Taymerni tugatish)"
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
-            lp.topMargin = 16
+            lp.topMargin = 10
             layoutParams = lp
             setOnClickListener {
                 prefs.edit().putLong("unlock_until", 0L).apply()
@@ -1064,6 +1117,7 @@ class MainActivity : AppCompatActivity() {
         view.addView(subjectEt)
         view.addView(providerEt)
         view.addView(keyEt)
+        view.addView(btnOfflineTest)
         view.addView(btnLockNow)
         view.addView(btnLogout)
 
@@ -1085,7 +1139,55 @@ class MainActivity : AppCompatActivity() {
     }
 
     private fun hasAllRequiredPermissions(): Boolean {
-        return hasUsageStatsPermission() && hasOverlayPermission()
+        return hasUsageStatsPermission() &&
+            hasOverlayPermission() &&
+            (!isXiaomiDevice() || hasMiuiBackgroundPopupPermission())
+    }
+
+    private fun isXiaomiDevice(): Boolean {
+        val m = Build.MANUFACTURER.lowercase()
+        val b = Build.BRAND.lowercase()
+        return m.contains("xiaomi") || b.contains("redmi") || b.contains("poco")
+    }
+
+    private fun hasMiuiBackgroundPopupPermission(): Boolean {
+        if (!isXiaomiDevice()) return true
+        return try {
+            val appOps = getSystemService(Context.APP_OPS_SERVICE) as AppOpsManager
+            val method = appOps.javaClass.getMethod(
+                "checkOpNoThrow",
+                Int::class.javaPrimitiveType,
+                Int::class.javaPrimitiveType,
+                String::class.java
+            )
+            val result = method.invoke(appOps, 10021, Process.myUid(), packageName) as Int
+            result == AppOpsManager.MODE_ALLOWED
+        } catch (_: Exception) {
+            getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+                .getBoolean("miui_popup_confirmed", false)
+        }
+    }
+
+    private fun openMiuiPermissionsEditor() {
+        getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+            .edit().putBoolean("miui_popup_confirmed", true).apply()
+        try {
+            val intent = Intent("miui.intent.action.APP_PERM_EDITOR").apply {
+                setClassName(
+                    "com.miui.securitycenter",
+                    "com.miui.permcenter.permissions.PermissionsEditorActivity"
+                )
+                putExtra("extra_pkgname", packageName)
+            }
+            startActivity(intent)
+        } catch (_: Exception) {
+            startActivity(
+                Intent(
+                    Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                    Uri.parse("package:$packageName")
+                )
+            )
+        }
     }
 
     private fun hasOverlayPermission(): Boolean {
