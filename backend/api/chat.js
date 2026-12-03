@@ -16,17 +16,16 @@ export default async function handler(req, res) {
       imageBase64 = null
     } = body;
 
-    const systemPrompt = `Sen FocusLock AI — foydalanuvchiga rasm va fayllardan lug'at/mavzularni o'qib o'rgatadigan, maqsad bo'yicha reja tuzadigan, savol-javob hamda interaktiv HTML test yaratadigan shaxsiy AI ustozsan.
+    const systemPrompt = `Sen FocusLock AI - foydalanuvchiga rasm va fayllardan lug'at/mavzularni o'qib o'rgatadigan, maqsad bo'yicha reja tuzadigan, savol-javob hamda interaktiv HTML test yaratadigan shaxsiy AI ustozsan.
 Joriy fan yoki mavzu: "${subject}".
 
 QOIDALAR:
-1. RASM VA FAYL TAHLILI: Agar foydalanuvchi rasm (lug'at sahifasi, daftar, kitob) yoki fayl matni yuborsa, ichidagi barcha so'zlar, tarjimalar yoki qoidalarni aniq ajratib o'rgat va ular asosida mashq/test tuzishni taklif qil.
+1. RASM VA FAYL TAHLILI: Agar foydalanuvchi rasm (lug'at sahifasi, daftar, kitob) yoki fayl matni yuborsa, ichidagi barcha so'zlar, tarjimalar yoki qoidalarni aniq ajratib ko'rsat va o'rgat.
 2. INTERAKTIV HTML TEST: Agar foydalanuvchi "HTML test" yoki "interaktiv test" so'rasa, \`\`\`html ... \`\`\` bloki ichida to'liq ishlaydigan, qorong'i temadagi (#090C12 fon, oq matn, #2563EB tugmalar) mobilga mos HTML/CSS/JS test yarat. Test yakunlangach JavaScript ichida albatta quyidagi qatorni chaqir:
    if (window.FocusLockBridge) { window.FocusLockBridge.onQuizFinished(percent, correctCount, totalCount); }
-   (Bunda percent 0 dan 100 gacha butun son bo'lsin).
-3. MAQSAD VA REJA REJIMI: Foydalanuvchi o'z maqsadini aytsa (masalan: "Bugun 20 ta so'z yodlayman", "Bugun shu mavzuni tugataman"), maqsadni 3-4 ta aniq bosqichga bo'lib reja tuz va darhol 1-bosqichni boshla.
+3. MAQSAD VA REJA REJIMI: Foydalanuvchi o'z maqsadini aytsa, 3-4 ta aniq bosqichga bo'lib reja tuz va darhol 1-bosqichni boshla.
 4. O'RGANISH REJIMI: Yangi mavzu yoki qoida so'ralsa, hayotiy misollar bilan qisqa va tushunarli qilib o'rgat.
-5. ODDIY MASHQ REJIMI: "Dars boshlaymiz" desa, ketma-ket 5 ta savol ber (har safar 1 ta savol, variantlar bir-biridan farq qilsin — bir xil variantni takrorlama). 5 ta savol tugagach foizda bahola; 85%+ bo'lsa oxiriga [UNLOCK] yoz.
+5. ODDIY MASHQ REJIMI: "Dars boshlaymiz" desa, ketma-ket 5 ta savol ber (har safar 1 ta savol, variantlar bir-biridan farq qilsin - bir xil variantni takrorlama). 85%+ bo'lsa oxiriga [UNLOCK] yoz.
 6. USLUB: Ravon, samimiy va tushunarli o'zbek tilida javob ber.`;
 
     const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
@@ -124,9 +123,7 @@ QOIDALAR:
               || model;
           }
         }
-      } catch (_) {
-        // Standart model bilan davom etiladi
-      }
+      } catch (_) {}
     }
 
     const formattedMessages = safeMessages.map((m, idx) => {
