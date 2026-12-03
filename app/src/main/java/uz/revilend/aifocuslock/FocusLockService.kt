@@ -1,5 +1,6 @@
 package uz.revilend.aifocuslock
 
+import android.app.AppOpsManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,11 +12,13 @@ import android.content.Context
 import android.content.Intent
 import android.graphics.Color
 import android.graphics.PixelFormat
+import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.Process
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
@@ -30,6 +33,7 @@ class FocusLockService : Service() {
     private val handler = Handler(Looper.getMainLooper())
     private var windowManager: WindowManager? = null
     private var overlayView: View? = null
+    private var lastKnownPkg: String? = null
     private var lastBlockedPkg: String? = null
     private var lastReminderTime: Long = 0L
 
@@ -44,6 +48,10 @@ class FocusLockService : Service() {
             "uz.revilend.aifocuslock",
             "com.android.systemui",
             "com.android.settings",
+            "com.miui.home",
+            "com.mi.android.globallauncher",
+            "com.android.permissioncontroller",
+            "com.google.android.permissioncontroller",
             "com.android.phone",
             "com.android.incallui",
             "com.android.dialer",
@@ -66,7 +74,7 @@ class FocusLockService : Service() {
     private val monitorRunnable = object : Runnable {
         override fun run() {
             checkForegroundApp()
-            handler.postDelayed(this, 1000L)
+            handler.postDelayed(this, 800L)
         }
     }
 
@@ -102,11 +110,14 @@ class FocusLockService : Service() {
             return
         }
 
-        val currentPkg = getCurrentForegroundPackage(now) ?: return
+        val detectedPkg = getCurrentForegroundPackage(now)
+        if (detectedPkg != null) {
+            lastKnownPkg = detectedPkg
+        }
+
+        val currentPkg = lastKnownPkg ?: return
         if (isAllowedPackage(currentPkg)) {
-            if (currentPkg == packageName) {
-                removeOverlay()
-            }
+            removeOverlay()
             return
         }
 
@@ -129,12 +140,14 @@ class FocusLockService : Service() {
             lower.contains("calculator") ||
             lower.contains("deskclock") ||
             lower.contains("settings") ||
-            lower.contains("launcher")
+            lower.contains("launcher") ||
+            lower.contains("inputmethod") ||
+            lower.contains("keyboard")
     }
 
     private fun getCurrentForegroundPackage(now: Long): String? {
         val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return null
-        val events = usm.queryEvents(now - 5000L, now)
+        val events = usm.queryEvents(now - 60_000L, now)
         val event = UsageEvents.Event()
         var lastPkg: String? = null
         while (events.hasNextEvent()) {
@@ -149,10 +162,14 @@ class FocusLockService : Service() {
     }
 
     private fun hasUsageStatsPermission(): Boolean {
-        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return false
-        val now = System.currentTimeMillis()
-        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 60000L, now)
-        return !stats.isNullOrEmpty()
+        val appOps = getSystemService(Context.APP_OPS_SERVICE) as? AppOpsManager ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(AppOpsManager.OPSTR_GET_USAGE_STATS, Process.myUid(), packageName)
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
     }
 
     private fun showWarningOverlay(blockedPkg: String) {
@@ -172,44 +189,56 @@ class FocusLockService : Service() {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
             setPadding(48, 64, 48, 64)
-            setBackgroundColor(Color.parseColor("#E60E0E0F"))
+            setBackgroundColor(Color.parseColor("#F20B0E14"))
         }
 
         val card = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(40, 48, 40, 48)
+            setPadding(44, 52, 44, 48)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#18191C"))
-                cornerRadius = 32f
-                setStroke(2, Color.parseColor("#2E3138"))
+                setColor(Color.parseColor("#131823"))
+                cornerRadius = 36f
+                setStroke(2, Color.parseColor("#243047"))
             }
+        }
+
+        val lockIcon = TextView(this).apply {
+            text = "🔒"
+            textSize = 44f
+            gravity = Gravity.CENTER
         }
 
         val title = TextView(this).apply {
             text = "Avval darsni bajaring!"
             textSize = 22f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             gravity = Gravity.CENTER
+            setPadding(0, 16, 0, 0)
         }
 
         val desc = TextView(this).apply {
-            text = "\"$appLabel\" hozir chalg'ituvchi ilova sifatida vaqtincha yopilgan. Vazifani 85%+ bajarsangiz, barcha ilovalar 45 daqiqaga ochiladi."
+            text = "\"$appLabel\" hozir vaqtincha bloklangan. Vazifani 85%+ bajarsangiz, barcha ilovalar 45 daqiqaga ochiladi."
             textSize = 15f
-            setTextColor(Color.parseColor("#B8BCC6"))
+            setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
-            setPadding(0, 20, 0, 32)
+            setPadding(0, 18, 0, 36)
         }
 
         val btnOpenLesson = Button(this).apply {
-            text = "Darsga o'tish"
+            text = "DARSGA O'TISH"
             textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
             background = GradientDrawable().apply {
-                setColor(Color.parseColor("#1A73E8"))
+                setColor(Color.parseColor("#2563EB"))
                 cornerRadius = 24f
             }
-            setPadding(36, 24, 36, 24)
+            layoutParams = LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT,
+                120
+            )
             setOnClickListener {
                 removeOverlay()
                 val intent = Intent(this@FocusLockService, MainActivity::class.java).apply {
@@ -222,9 +251,9 @@ class FocusLockService : Service() {
         val btnHome = Button(this).apply {
             text = "Bosh ekranga qaytish"
             textSize = 14f
-            setTextColor(Color.parseColor("#9AA0A6"))
+            setTextColor(Color.parseColor("#94A3B8"))
             setBackgroundColor(Color.TRANSPARENT)
-            setPadding(24, 16, 24, 8)
+            setPadding(24, 24, 24, 8)
             setOnClickListener {
                 removeOverlay()
                 val homeIntent = Intent(Intent.ACTION_MAIN).apply {
@@ -235,6 +264,7 @@ class FocusLockService : Service() {
             }
         }
 
+        card.addView(lockIcon)
         card.addView(title)
         card.addView(desc)
         card.addView(btnOpenLesson)
