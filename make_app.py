@@ -1,44 +1,79 @@
-import os
+from pathlib import Path
 
-def write(path, text):
-    os.makedirs(os.path.dirname(path), exist_ok=True)
-    with open(path, "w", encoding="utf-8") as f:
-        f.write(text.strip() + "\n")
+root = Path(".")
 
-# --- YANGI QISM: Kod orqali chizilgan ikonka ---
-write("app/src/main/res/drawable/ic_launcher.xml", """
-<?xml version="1.0" encoding="utf-8"?>
-<vector xmlns:android="http://schemas.android.com/apk/res/android"
-    android:width="108dp"
-    android:height="108dp"
-    android:viewportWidth="108"
-    android:viewportHeight="108">
-    
-    <!-- Tashqi doira fon (To'q ko'k: #1A1D24) -->
-    <path
-        android:fillColor="#1A1D24"
-        android:pathData="M54,54m-50,0a50,50 0 1,1 100,0a50,50 0 1,1 -100,0"/>
+build_gradle = """plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.android'
+}
 
-    <!-- Asosiy qulf shakli (Oq: #FFFFFF) -->
-    <path
-        android:fillColor="#FFFFFF"
-        android:pathData="M42,48v-6c0,-6.6 5.4,-12 12,-12s12,5.4 12,12v6h3c2.2,0 4,1.8 4,4v22c0,2.2 -1.8,4 -4,4H39c-2.2,0 -4,-1.8 -4,-4V52c0,-2.2 1.8,-4 4,-4h3zM47,48h14v-6c0,-3.9 -3.1,-7 -7,-7s-7,3.1 -7,7v6z"/>
+android {
+    namespace 'uz.revilend.aifocuslock'
+    compileSdk 34
 
-    <!-- AI belgisi - kichik uchqunlar (Ochiq ko'k: #58A6FF) -->
-    <group android:translateX="65" android:translateY="38">
-        <path
-            android:fillColor="#58A6FF"
-            android:pathData="M0,0L3,0L1.5,-3z"/>
-    </group>
-    <group android:translateX="75" android:translateY="48">
-        <path
-            android:fillColor="#58A6FF"
-            android:pathData="M0,0L2.5,0L1.25,-2.5z"/>
-    </group>
+    defaultConfig {
+        applicationId "uz.revilend.aifocuslock"
+        minSdk 26
+        targetSdk 34
+        versionCode 3
+        versionName "1.0.2"
 
-</vector>
-""")
-# -------------------------------------------------
+        buildConfigField "String", "BACKEND_URL", "\\"https://ai-focus-lock-backend.vercel.app\\""
+        buildConfigField "String", "SUPABASE_URL", "\\"https://ycaptqjgbznlyjxutqva.supabase.co\\""
+        buildConfigField "String", "SUPABASE_ANON_KEY", "\\"sb_publishable_x0mvBy5G_8YPfNNgOZ4gxw_zTY9I4Iw\\""
+        buildConfigField "String", "GITHUB_REPO", "\\"revilend/ai-focus-lock\\""
+    }
 
-# --- Davomi: Boshqa fayllar (AndroidManifest.xml, FocusLockService.kt, vb.) ---
-# ... (Bu yerga avvalgi make_app.py kodlarini qo'y) ...
+    signingConfigs {
+        release {
+            def ksFile = file("../release.jks")
+            if (ksFile.exists()) {
+                storeFile ksFile
+                storePassword System.getenv("KEYSTORE_PASSWORD")
+                keyAlias System.getenv("KEY_ALIAS")
+                keyPassword System.getenv("KEY_PASSWORD")
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            signingConfig signingConfigs.release
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+        }
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    kotlinOptions {
+        jvmTarget = '17'
+    }
+}
+
+dependencies {
+    implementation 'androidx.core:core-ktx:1.13.1'
+    implementation 'androidx.appcompat:appcompat:1.7.0'
+    implementation 'com.google.android.material:material:1.12.0'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    implementation 'org.jetbrains.kotlinx:kotlinx-coroutines-android:1.8.1'
+    implementation 'io.noties.markwon:core:4.6.2'
+}
+"""
+
+strings_xml = """<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">FocusLock AI</string>
+</resources>
+"""
+
+(root / "app/build.gradle").write_text(build_gradle, encoding="utf-8")
+(root / "app/src/main/res/values/strings.xml").write_text(strings_xml, encoding="utf-8")
+print("Updated app/build.gradle and strings.xml")
