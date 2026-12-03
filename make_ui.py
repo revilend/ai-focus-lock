@@ -25,7 +25,6 @@ import android.os.Looper
 import android.os.Process
 import android.provider.Settings
 import android.text.InputType
-import android.transition.TransitionManager
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
@@ -33,9 +32,7 @@ import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
 import android.widget.ArrayAdapter
-import android.widget.Button
 import android.widget.EditText
-import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Spinner
@@ -585,7 +582,6 @@ class MainActivity : AppCompatActivity() {
             setBackgroundColor(Color.parseColor("#090C12"))
         }
 
-        // Silliq yuqori panel
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -657,7 +653,6 @@ class MainActivity : AppCompatActivity() {
         }
         chatScrollView.addView(chatContainer)
 
-        // Silliq xabar yozish paneli
         val inputWrapper = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
@@ -710,7 +705,6 @@ class MainActivity : AppCompatActivity() {
         mainColumn.addView(chatScrollView)
         mainColumn.addView(inputWrapper)
 
-        // Silliq yon menyu (Drawer)
         val drawerPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             setPadding(dp(18), dp(28), dp(18), dp(20))
@@ -1107,9 +1101,18 @@ class MainActivity : AppCompatActivity() {
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             val available = mutableListOf<String>()
             for (i in 0 until data.length()) {
-                val id = data.getJSONObject(i).optString("id", "")
-                if (id.isNotBlank() && !id.contains("whisper") && !id.contains("guard") && !id.contains("tts")) {
-                    available.add(id)
+                val rawId = data.getJSONObject(i).optString("id", "")
+                val lower = rawId.lowercase()
+                if (rawId.isNotBlank() &&
+                    !lower.contains("orpheus") &&
+                    !lower.contains("whisper") &&
+                    !lower.contains("guard") &&
+                    !lower.contains("tts") &&
+                    !lower.contains("embed") &&
+                    !lower.contains("audio") &&
+                    !lower.contains("vision")
+                ) {
+                    available.add(rawId)
                 }
             }
             val preferred = listOf(
@@ -1119,6 +1122,10 @@ class MainActivity : AppCompatActivity() {
                 "mixtral-8x7b-32768"
             )
             return preferred.firstOrNull { it in available }
+                ?: available.firstOrNull {
+                    val l = it.lowercase()
+                    l.contains("llama") || l.contains("qwen") || l.contains("gemma") || l.contains("mixtral")
+                }
                 ?: available.firstOrNull()
                 ?: throw Exception("Bu Groq kalitida faol chat modeli topilmadi")
         }
@@ -1140,8 +1147,16 @@ class MainActivity : AppCompatActivity() {
                         val activeModel = resolveAvailableGroqModel(customApiKey)
                         val msgs = JSONArray()
                         msgs.put(JSONObject().apply {
+                            put(
+                                "content",
+                                "Sen FocusLock AI — foydalanuvchiga o'qishda yordam beradigan aqlli murabbiysan. Joriy fan: $currentSubject. " +
+                                    "QOIDALAR: 1) 'Dars boshlaymiz' desa, ketma-ket 5 ta savol ber (har safar bitta savol). " +
+                                    "2) Variantli savol bersang, barcha variantlar har xil bo'lsin — bir xil variantni aslo takrorlama. " +
+                                    "3) Foydalanuvchi javob bersa, avval to'g'ri yoki noto'g'riligini qisqa ayt, keyin keyingi savolga o't. " +
+                                    "4) 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. " +
+                                    "5) Javoblarni tabiiy o'zbek tilida yoz."
+                            )
                             put("role", "system")
-                            put("content", "Sen $currentSubject bo'yicha qat'iy va foydali AI ustozsan. O'zbek tilida qisqa va aniq javob ber. Foydalanuvchi dars vazifasini 85%+ to'g'ri bajarsa, javob oxiriga [UNLOCK] yoz.")
                         })
                         val recent = getRecentMessages(currentChatId)
                         for (i in 0 until recent.length()) {
@@ -1151,7 +1166,7 @@ class MainActivity : AppCompatActivity() {
                         val bodyJson = JSONObject().apply {
                             put("model", activeModel)
                             put("messages", msgs)
-                            put("temperature", 0.7)
+                            put("temperature", 0.5)
                         }.toString().toRequestBody("application/json".toMediaType())
 
                         val req = Request.Builder()
@@ -1208,6 +1223,7 @@ class MainActivity : AppCompatActivity() {
             } catch (e: Exception) {
                 removeTypingIndicator()
                 val errMsg = "Xatolik: ${e.message ?: "Server bilan bog'lanib bo'lmadi"}. Sozlamalar -> Oflayn mini-test orqali ilovalarni ochishingiz mumkin."
+                saveMessage(currentChatId, "assistant", errMsg)
                 appendBubble("assistant", errMsg, animate = true)
             }
         }
@@ -1342,7 +1358,7 @@ class MainActivity : AppCompatActivity() {
         val lblProv = makeFieldLabel("AI provayder")
         val providerEt = makeStyledInput("groq / openai / gemini", prefs.getString("provider", "groq") ?: "groq")
 
-        val lblKey = makeFieldLabel("Groq API kalit")
+        val lblKey = makeFieldLabel("Groq API kalit (bo'sh qolsa Vercel ishlaydi)")
         val keyEt = makeStyledInput("gsk_...", prefs.getString("custom_api_key", "") ?: "")
 
         val btnOfflineTest = makeSmoothButton("Oflayn mini-test (AI ishlamasa)", "#162033", "#2A3B59", Color.parseColor("#38BDF8"), 12f).apply {
