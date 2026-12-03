@@ -1,23 +1,52 @@
-import os
+from pathlib import Path
 
-os.makedirs("app/src/main/java/uz/revilend/aifocuslock", exist_ok=True)
+root = Path(".")
 
-code = """package uz.revilend.aifocuslock
+main_activity = """package uz.revilend.aifocuslock
 
+import android.Manifest
 import android.app.AlertDialog
+import android.app.usage.UsageStatsManager
+import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
+import android.database.sqlite.SQLiteDatabase
+import android.database.sqlite.SQLiteOpenHelper
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
+import android.os.Build
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import android.provider.Settings
 import android.text.InputType
 import android.view.Gravity
 import android.view.View
-import android.widget.*
+import android.view.ViewGroup
+import android.widget.ArrayAdapter
+import android.widget.Button
+import android.widget.EditText
+import android.widget.ImageButton
+import android.widget.LinearLayout
+import android.widget.ListView
+import android.widget.ScrollView
+import android.widget.Spinner
+import android.widget.TextView
+import android.widget.Toast
 import androidx.appcompat.app.AppCompatActivity
-import kotlinx.coroutines.*
+import androidx.core.app.ActivityCompat
+import androidx.core.content.ContextCompat
+import androidx.drawerlayout.widget.DrawerLayout
+import io.noties.markwon.Markwon
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -26,382 +55,863 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
+class ChatDbHelper(context: Context) : SQLiteOpenHelper(context, "focuslock_chats.db", null, 1) {
+    override fun onCreate(db: SQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE chats (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "title TEXT NOT NULL, " +
+                "subject TEXT NOT NULL, " +
+                "created_at INTEGER NOT NULL)"
+        )
+        db.execSQL(
+            "CREATE TABLE messages (" +
+                "id INTEGER PRIMARY KEY AUTOINCREMENT, " +
+                "chat_id INTEGER NOT NULL, " +
+                "role TEXT NOT NULL, " +
+                "content TEXT NOT NULL, " +
+                "created_at INTEGER NOT NULL)"
+        )
+    }
+
+    override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        db.execSQL("DROP TABLE IF EXISTS messages")
+        db.execSQL("DROP TABLE IF EXISTS chats")
+        onCreate(db)
+    }
+}
+
+data class ChatSession(val id: Long, val title: String, val subject: String)
+
 class MainActivity : AppCompatActivity() {
 
-    private val client = OkHttpClient.Builder()
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
+    private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
         .readTimeout(60, TimeUnit.SECONDS)
         .build()
 
-    private val scope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-    private lateinit var prefs: android.content.SharedPreferences
-
-    private lateinit var statusText: TextView
-    private lateinit var chatScroll: ScrollView
+    private lateinit var markwon: Markwon
+    private lateinit var dbHelper: ChatDbHelper
+    private lateinit var drawerLayout: DrawerLayout
+    private lateinit var drawerListView: ListView
+    private lateinit var chatScrollView: ScrollView
     private lateinit var chatContainer: LinearLayout
-    private lateinit var inputBox: EditText
-    private lateinit var sendBtn: Button
-    private lateinit var authLayout: LinearLayout
-    private lateinit var mainLayout: LinearLayout
+    private lateinit var statusText: TextView
+    private lateinit var subjectBadge: TextView
+    private lateinit var inputPrompt: EditText
+
+    private var currentChatId: Long = -1L
+    private var currentSubject: String = "Ingliz tili"
+    private var sessions: List<ChatSession> = emptyList()
+    private val uiHandler = Handler(Looper.getMainLooper())
+
+    private val timerRunnable = object : Runnable {
+        override fun run() {
+            refreshStatusBadge()
+            uiHandler.postDelayed(this, 1000L)
+        }
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        prefs = getSharedPreferences("focus_lock_prefs", MODE_PRIVATE)
-        buildUI()
-        handleDeepLink(intent)
-        refreshScreenState()
-        checkGitHubUpdate(silent = true)
+        markwon = Markwon.create(this)
+        dbHelper = ChatDbHelper(this)
+
+        handleAuthDeepLink(intent)
+        requestNotificationPermissionIfNeeded()
+
+        val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+        currentSubject = prefs.getString("subject", "Ingliz tili") ?: "Ingliz tili"
+
+        val token = prefs.getString("access_token", null)
+        if (token.isNullOrBlank()) {
+            showAuthScreen()
+        } else {
+            showMainWorkspace()
+        }
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        handleDeepLink(intent)
-        refreshScreenState()
+        setIntent(intent)
+        handleAuthDeepLink(intent)
     }
 
-    private fun handleDeepLink(intent: Intent?) {
-        val fragment = intent?.data?.fragment ?: return
-        val token = fragment.split("&").mapNotNull {
-            val p = it.split("=")
-            if (p.size == 2 && p[0] == "access_token") p[1] else null
-        }.firstOrNull()
-        if (!token.isNullOrEmpty()) {
-            prefs.edit().putString("access_token", token).apply()
-            Toast.makeText(this, "Muvaffaqiyatli kirildi!", Toast.LENGTH_SHORT).show()
+    private fun handleAuthDeepLink(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme == "uz.revilend.aifocuslock" && uri.host == "login-callback") {
+            val fragment = uri.fragment ?: ""
+            val query = uri.query ?: ""
+            val combined = if (fragment.isNotEmpty()) fragment else query
+            val params = combined.split("&").mapNotNull {
+                val idx = it.indexOf("=")
+                if (idx > 0) it.substring(0, idx) to Uri.decode(it.substring(idx + 1)) else null
+            }.toMap()
+
+            val accessToken = params["access_token"]
+            val email = params["email"] ?: "Google foydalanuvchi"
+            if (!accessToken.isNullOrBlank()) {
+                getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE).edit()
+                    .putString("access_token", accessToken)
+                    .putString("user_email", email)
+                    .apply()
+                showMainWorkspace()
+            }
         }
     }
 
-    private fun buildUI() {
-        val root = FrameLayout(this).apply { setBackgroundColor(Color.parseColor("#0D1117")) }
-
-        authLayout = LinearLayout(this).apply {
+    private fun showAuthScreen() {
+        val root = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             gravity = Gravity.CENTER
-            setPadding(48, 48, 48, 48)
+            setPadding(48, 64, 48, 64)
+            setBackgroundColor(Color.parseColor("#0E0E0F"))
         }
 
         val title = TextView(this).apply {
             text = "FocusLock AI"
             textSize = 30f
+            setTypeface(typeface, Typeface.BOLD)
             setTextColor(Color.WHITE)
-            typeface = Typeface.DEFAULT_BOLD
             gravity = Gravity.CENTER
         }
-        val sub = TextView(this).apply {
-            text = "Vazifani bajar — ilovalarni och.\\nYeni İstanbul A1/A2 • B2 maqsad"
+
+        val subtitle = TextView(this).apply {
+            text = "Darsni bajaring — chalg'ituvchi ilovalar ochiladi.\\nBarcha fanlar va maqsadlar uchun."
             textSize = 14f
-            setTextColor(Color.parseColor("#8B949E"))
+            setTextColor(Color.parseColor("#9AA0A6"))
             gravity = Gravity.CENTER
-            setPadding(0, 16, 0, 48)
+            setPadding(0, 16, 0, 36)
         }
-        val emailBox = EditText(this).apply {
-            hint = "Email manzilingiz"
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
+
+        val emailInput = EditText(this).apply {
+            hint = "Email manzil"
             inputType = InputType.TYPE_TEXT_VARIATION_EMAIL_ADDRESS
+            setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#757A85"))
             setPadding(32, 28, 32, 28)
-            background = roundBg("#161B22", 24f)
+            background = cardDrawable("#18191C", "#2C2F36", 20f)
         }
-        val passBox = EditText(this).apply {
+
+        val passInput = EditText(this).apply {
             hint = "Parol (kamida 6 belgi)"
-            setHintTextColor(Color.GRAY)
-            setTextColor(Color.WHITE)
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD
-            setPadding(32, 28, 32, 28)
-            background = roundBg("#161B22", 24f)
-        }
-        val loginBtn = Button(this).apply {
-            text = "Kirish"
             setTextColor(Color.WHITE)
-            background = roundBg("#238636", 24f)
-            setOnClickListener {
-                val e = emailBox.text.toString().trim()
-                val p = passBox.text.toString().trim()
-                if (e.isNotEmpty() && p.length >= 6) authEmail(e, p, false)
-            }
-        }
-        val regBtn = Button(this).apply {
-            text = "Roʻyxatdan oʻtish"
-            setTextColor(Color.parseColor("#58A6FF"))
-            background = roundBg("#161B22", 24f)
-            setOnClickListener {
-                val e = emailBox.text.toString().trim()
-                val p = passBox.text.toString().trim()
-                if (e.isNotEmpty() && p.length >= 6) authEmail(e, p, true)
-            }
-        }
-        val googleBtn = Button(this).apply {
-            text = "Google orqali kirish"
-            setTextColor(Color.BLACK)
-            background = roundBg("#F0F6FC", 24f)
-            setOnClickListener {
-                val url = "${BuildConfig.SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=uz.revilend.aifocuslock://auth-callback"
-                startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
-            }
+            setHintTextColor(Color.parseColor("#757A85"))
+            setPadding(32, 28, 32, 28)
+            background = cardDrawable("#18191C", "#2C2F36", 20f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = 20
+            layoutParams = lp
         }
 
-        authLayout.addView(title)
-        authLayout.addView(sub)
-        authLayout.addView(emailBox, lp(20))
-        authLayout.addView(passBox, lp(28))
-        authLayout.addView(loginBtn, lp(16))
-        authLayout.addView(regBtn, lp(16))
-        authLayout.addView(googleBtn, lp(16))
+        val btnLogin = Button(this).apply {
+            text = "KIRISH"
+            textSize = 15f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = cardDrawable("#1A73E8", "#1A73E8", 20f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 112)
+            lp.topMargin = 28
+            layoutParams = lp
+        }
 
-        mainLayout = LinearLayout(this).apply {
+        val btnRegister = Button(this).apply {
+            text = "RO'YXATDAN O'TISH"
+            textSize = 14f
+            setTextColor(Color.parseColor("#8AB4F8"))
+            background = cardDrawable("#15171A", "#2C2F36", 20f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 104)
+            lp.topMargin = 16
+            layoutParams = lp
+        }
+
+        val btnGoogle = Button(this).apply {
+            text = "GOOGLE ORQALI KIRISH"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#0E0E0F"))
+            background = cardDrawable("#FFFFFF", "#FFFFFF", 20f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 112)
+            lp.topMargin = 20
+            layoutParams = lp
+        }
+
+        btnLogin.setOnClickListener {
+            val email = emailInput.text.toString().trim()
+            val pass = passInput.text.toString().trim()
+            if (email.isEmpty() || pass.isEmpty()) {
+                Toast.makeText(this, "Email va parolni kiriting", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            authenticateWithSupabase(email, pass, isSignUp = false)
+        }
+
+        btnRegister.setOnClickListener {
+            val email = emailInput.text.toString().trim()
+            val pass = passInput.text.toString().trim()
+            if (email.isEmpty() || pass.length < 6) {
+                Toast.makeText(this, "Email va kamida 6 belgili parol kiriting", Toast.LENGTH_SHORT).show()
+                return@setOnClickListener
+            }
+            authenticateWithSupabase(email, pass, isSignUp = true)
+        }
+
+        btnGoogle.setOnClickListener {
+            val oauthUrl = "${BuildConfig.SUPABASE_URL}/auth/v1/authorize?provider=google&redirect_to=${Uri.encode("uz.revilend.aifocuslock://login-callback")}"
+            startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(oauthUrl)))
+        }
+
+        root.addView(title)
+        root.addView(subtitle)
+        root.addView(emailInput)
+        root.addView(passInput)
+        root.addView(btnLogin)
+        root.addView(btnRegister)
+        root.addView(btnGoogle)
+        setContentView(root)
+    }
+
+    private fun authenticateWithSupabase(email: String, password: String, isSignUp: Boolean) {
+        scope.launch {
+            try {
+                val endpoint = if (isSignUp) "/auth/v1/signup" else "/auth/v1/token?grant_type=password"
+                val jsonBody = JSONObject().apply {
+                    put("email", email)
+                    put("password", password)
+                }.toString().toRequestBody("application/json".toMediaType())
+
+                val req = Request.Builder()
+                    .url("${BuildConfig.SUPABASE_URL}$endpoint")
+                    .addHeader("apikey", BuildConfig.SUPABASE_ANON_KEY)
+                    .addHeader("Content-Type", "application/json")
+                    .post(jsonBody)
+                    .build()
+
+                val responseText = withContext(Dispatchers.IO) {
+                    http.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        if (!resp.isSuccessful) {
+                            throw Exception(JSONObject(body).optString("msg", body.ifEmpty { "Xatolik" }))
+                        }
+                        body
+                    }
+                }
+
+                val json = JSONObject(responseText)
+                val token = json.optString("access_token", "")
+                if (token.isNotBlank()) {
+                    getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE).edit()
+                        .putString("access_token", token)
+                        .putString("user_email", email)
+                        .apply()
+                    showMainWorkspace()
+                } else if (isSignUp) {
+                    Toast.makeText(this@MainActivity, "Akkount yaratildi! Endi KIRISH tugmasini bosing.", Toast.LENGTH_LONG).show()
+                } else {
+                    Toast.makeText(this@MainActivity, "Token olinmadi", Toast.LENGTH_SHORT).show()
+                }
+            } catch (e: Exception) {
+                Toast.makeText(this@MainActivity, e.message ?: "Kirishda xatolik", Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    private fun showMainWorkspace() {
+        drawerLayout = DrawerLayout(this).apply {
+            setBackgroundColor(Color.parseColor("#0E0E0F"))
+        }
+
+        val mainColumn = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            visibility = View.GONE
+            setBackgroundColor(Color.parseColor("#0E0E0F"))
         }
 
         val topBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(32, 28, 32, 28)
-            setBackgroundColor(Color.parseColor("#161B22"))
+            setPadding(20, 20, 20, 16)
+            setBackgroundColor(Color.parseColor("#141518"))
         }
+
+        val menuBtn = ImageButton(this).apply {
+            setImageResource(android.R.drawable.ic_menu_sort_by_size)
+            setColorFilter(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(16, 12, 16, 12)
+            setOnClickListener { drawerLayout.openDrawer(Gravity.LEFT) }
+        }
+
+        val titleBox = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.leftMargin = 12
+            layoutParams = lp
+        }
+
         statusText = TextView(this).apply {
-            text = "🔒 Qulflangan"
-            textSize = 15f
-            typeface = Typeface.DEFAULT_BOLD
-            setTextColor(Color.parseColor("#F85149"))
-            layoutParams = LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f)
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
         }
-        val permBtn = Button(this).apply {
-            text = "Ruxsat"
+
+        subjectBadge = TextView(this).apply {
+            text = "Fan: $currentSubject"
+            textSize = 12f
+            setTextColor(Color.parseColor("#8AB4F8"))
+        }
+
+        titleBox.addView(statusText)
+        titleBox.addView(subjectBadge)
+
+        val btnPerm = Button(this).apply {
+            text = "RUXSAT"
             textSize = 12f
             setTextColor(Color.WHITE)
-            background = roundBg("#30363D", 18f)
-            setOnClickListener {
-                startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS))
-                Toast.makeText(context, "FocusLock AI ni yoqing", Toast.LENGTH_LONG).show()
-            }
+            background = cardDrawable("#1F2937", "#374151", 16f)
+            setPadding(20, 8, 20, 8)
+            setOnClickListener { openPermissionsDialog() }
         }
-        val setBtn = Button(this).apply {
-            text = "⚙"
-            textSize = 15f
-            setTextColor(Color.WHITE)
-            background = roundBg("#30363D", 18f)
-            setOnClickListener { openSettings() }
-        }
-        topBar.addView(statusText)
-        topBar.addView(permBtn, LinearLayout.LayoutParams(-2, -2).apply { marginEnd = 12 })
-        topBar.addView(setBtn, LinearLayout.LayoutParams(110, -2))
 
-        chatScroll = ScrollView(this).apply {
-            layoutParams = LinearLayout.LayoutParams(-1, 0, 1f)
-            setPadding(24, 24, 24, 24)
+        val btnSettings = ImageButton(this).apply {
+            setImageResource(android.R.drawable.ic_menu_preferences)
+            setColorFilter(Color.WHITE)
+            setBackgroundColor(Color.TRANSPARENT)
+            setPadding(16, 12, 12, 12)
+            setOnClickListener { openSettingsDialog() }
         }
-        chatContainer = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
-        chatScroll.addView(chatContainer)
 
-        val bottomBar = LinearLayout(this).apply {
+        topBar.addView(menuBtn)
+        topBar.addView(titleBox)
+        topBar.addView(btnPerm)
+        topBar.addView(btnSettings)
+
+        chatScrollView = ScrollView(this).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = lp
+            setPadding(24, 16, 24, 16)
+        }
+
+        chatContainer = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+        }
+        chatScrollView.addView(chatContainer)
+
+        val inputBar = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(20, 16, 20, 20)
-            setBackgroundColor(Color.parseColor("#161B22"))
+            setPadding(20, 14, 20, 20)
+            setBackgroundColor(Color.parseColor("#141518"))
         }
-        inputBox = EditText(this).apply {
-            hint = "Javob yozing yoki 'Dars ber' deng..."
-            setHintTextColor(Color.GRAY)
+
+        inputPrompt = EditText(this).apply {
+            hint = "'Dars boshlaymiz' yozing yoki savol bering..."
             setTextColor(Color.WHITE)
+            setHintTextColor(Color.parseColor("#757A85"))
+            textSize = 15f
             setPadding(28, 22, 28, 22)
-            background = roundBg("#0D1117", 24f)
-            layoutParams = LinearLayout.LayoutParams(0, -2, 1f).apply { marginEnd = 14 }
+            background = cardDrawable("#1E2025", "#2E3138", 24f)
+            val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+            lp.rightMargin = 14
+            layoutParams = lp
         }
-        sendBtn = Button(this).apply {
+
+        val btnSend = Button(this).apply {
             text = "➤"
+            textSize = 18f
             setTextColor(Color.WHITE)
-            background = roundBg("#238636", 24f)
+            background = cardDrawable("#1A73E8", "#1A73E8", 24f)
+            val lp = LinearLayout.LayoutParams(108, 108)
+            layoutParams = lp
             setOnClickListener {
-                val m = inputBox.text.toString().trim()
-                if (m.isNotEmpty()) {
-                    inputBox.setText("")
-                    sendChat(m)
+                val text = inputPrompt.text.toString().trim()
+                if (text.isNotEmpty()) {
+                    inputPrompt.setText("")
+                    sendUserMessage(text)
                 }
             }
         }
-        bottomBar.addView(inputBox)
-        bottomBar.addView(sendBtn, LinearLayout.LayoutParams(130, -2))
 
-        mainLayout.addView(topBar)
-        mainLayout.addView(chatScroll)
-        mainLayout.addView(bottomBar)
+        inputBar.addView(inputPrompt)
+        inputBar.addView(btnSend)
 
-        root.addView(authLayout)
-        root.addView(mainLayout)
-        setContentView(root)
-    }
+        mainColumn.addView(topBar)
+        mainColumn.addView(chatScrollView)
+        mainColumn.addView(inputBar)
 
-    private fun refreshScreenState() {
-        val t = prefs.getString("access_token", null)
-        if (t.isNullOrEmpty()) {
-            authLayout.visibility = View.VISIBLE
-            mainLayout.visibility = View.GONE
-        } else {
-            authLayout.visibility = View.GONE
-            mainLayout.visibility = View.VISIBLE
-            updateBanner()
-            if (chatContainer.childCount == 0) {
-                addBubble("Salom! «Dars boshlaymiz» deb yozing. Vazifani 85%+ toʻgʻri bajarsangiz, ilovalar 45 daqiqaga ochiladi.", false)
+        val drawerPanel = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(28, 48, 28, 32)
+            setBackgroundColor(Color.parseColor("#141518"))
+            val lp = DrawerLayout.LayoutParams(
+                (resources.displayMetrics.widthPixels * 0.78).toInt(),
+                ViewGroup.LayoutParams.MATCH_PARENT
+            )
+            lp.gravity = Gravity.LEFT
+            layoutParams = lp
+        }
+
+        val drawerHeader = TextView(this).apply {
+            text = "FocusLock AI"
+            textSize = 20f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+        }
+
+        val userEmail = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+            .getString("user_email", "Foydalanuvchi") ?: "Foydalanuvchi"
+
+        val drawerSub = TextView(this).apply {
+            text = userEmail
+            textSize = 12f
+            setTextColor(Color.parseColor("#9AA0A6"))
+            setPadding(0, 4, 0, 24)
+        }
+
+        val btnNewChat = Button(this).apply {
+            text = "+ Yangi chat"
+            textSize = 14f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            background = cardDrawable("#1A73E8", "#1A73E8", 20f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 104)
+            lp.bottomMargin = 20
+            layoutParams = lp
+            setOnClickListener {
+                drawerLayout.closeDrawers()
+                promptNewChatSubject()
             }
         }
-    }
 
-    private fun updateBanner() {
-        val until = prefs.getLong("unlocked_until_ms", 0L)
-        val min = ((until - System.currentTimeMillis()) / 60000L).toInt()
-        if (min > 0) {
-            statusText.text = "🔓 Ochiq ($min daq qoldi)"
-            statusText.setTextColor(Color.parseColor("#3FB950"))
-        } else {
-            statusText.text = "🔒 Qulflangan • v${BuildConfig.VERSION_NAME}"
-            statusText.setTextColor(Color.parseColor("#F85149"))
+        val chatsLabel = TextView(this).apply {
+            text = "Saqlangan chatlar"
+            textSize = 13f
+            setTextColor(Color.parseColor("#9AA0A6"))
+            setPadding(0, 0, 0, 12)
         }
+
+        drawerListView = ListView(this).apply {
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            layoutParams = lp
+            dividerHeight = 8
+            setOnItemClickListener { _, _, position, _ ->
+                if (position in sessions.indices) {
+                    val chosen = sessions[position]
+                    currentChatId = chosen.id
+                    currentSubject = chosen.subject
+                    getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+                        .edit().putString("subject", currentSubject).apply()
+                    subjectBadge.text = "Fan: $currentSubject"
+                    loadMessagesForChat(currentChatId)
+                    drawerLayout.closeDrawers()
+                }
+            }
+        }
+
+        drawerPanel.addView(drawerHeader)
+        drawerPanel.addView(drawerSub)
+        drawerPanel.addView(btnNewChat)
+        drawerPanel.addView(chatsLabel)
+        drawerPanel.addView(drawerListView)
+
+        drawerLayout.addView(mainColumn)
+        drawerLayout.addView(drawerPanel)
+        setContentView(drawerLayout)
+
+        ensureInitialChatExists()
+        refreshDrawerSessions()
+        loadMessagesForChat(currentChatId)
+        startMonitoringServiceIfPermitted()
+        refreshStatusBadge()
+        uiHandler.removeCallbacks(timerRunnable)
+        uiHandler.post(timerRunnable)
     }
 
-    private fun addBubble(txt: String, isUser: Boolean) {
+    private fun promptNewChatSubject() {
+        val presets = arrayOf(
+            "Ingliz tili",
+            "Turk tili",
+            "Matematika",
+            "Dasturlash",
+            "Tarix",
+            "Boshqa fan / mavzu..."
+                )
+        val container = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(40, 24, 40, 12)
+        }
+        val spinner = Spinner(this)
+        spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, presets)
+
+        val customInput = EditText(this).apply {
+            hint = "O'z faningiz yoki mavzuni yozing..."
+            visibility = View.GONE
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = 20
+            layoutParams = lp
+        }
+
+        spinner.onItemSelectedListener = object : android.widget.AdapterView.OnItemSelectedListener {
+            override fun onItemSelected(parent: android.widget.AdapterView<*>?, view: View?, pos: Int, id: Long) {
+                customInput.visibility = if (pos == presets.lastIndex) View.VISIBLE else View.GONE
+            }
+            override fun onNothingSelected(parent: android.widget.AdapterView<*>?) {}
+        }
+
+        container.addView(spinner)
+        container.addView(customInput)
+
+        AlertDialog.Builder(this)
+            .setTitle("Yangi chat — fan tanlang")
+            .setView(container)
+            .setPositiveButton("Yaratish") { _, _ ->
+                val selected = if (spinner.selectedItemPosition == presets.lastIndex) {
+                    customInput.text.toString().trim().ifEmpty { "Umumiy dars" }
+                } else {
+                    presets[spinner.selectedItemPosition]
+                }
+                createNewChatSession(selected)
+            }
+            .setNegativeButton("Bekor", null)
+            .show()
+    }
+
+    private fun createNewChatSession(subject: String) {
+        val db = dbHelper.writableDatabase
+        val now = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("title", "$subject darsi")
+            put("subject", subject)
+            put("created_at", now)
+        }
+        val newId = db.insert("chats", null, values)
+        currentChatId = newId
+        currentSubject = subject
+        getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+            .edit().putString("subject", subject).apply()
+        subjectBadge.text = "Fan: $currentSubject"
+
+        val greeting = "Salom! **$currentSubject** bo'yicha dars chatiga xush kelibsiz. \"Dars boshlaymiz\" deb yozing — vazifani 85%+ bajarsangiz, chalg'ituvchi ilovalar 45 daqiqaga ochiladi."
+        saveMessage(newId, "assistant", greeting)
+        refreshDrawerSessions()
+        loadMessagesForChat(newId)
+    }
+
+    private fun ensureInitialChatExists() {
+        val db = dbHelper.readableDatabase
+        db.rawQuery("SELECT id, subject FROM chats ORDER BY id DESC LIMIT 1", null).use { cursor ->
+            if (cursor.moveToFirst()) {
+                currentChatId = cursor.getLong(0)
+                currentSubject = cursor.getString(1)
+                subjectBadge.text = "Fan: $currentSubject"
+                return
+            }
+        }
+        createNewChatSession(currentSubject)
+    }
+
+    private fun refreshDrawerSessions() {
+        val list = mutableListOf<ChatSession>()
+        val labels = mutableListOf<String>()
+        val db = dbHelper.readableDatabase
+        db.rawQuery("SELECT id, title, subject FROM chats ORDER BY id DESC", null).use { cursor ->
+            while (cursor.moveToNext()) {
+                val id = cursor.getLong(0)
+                val title = cursor.getString(1)
+                val subj = cursor.getString(2)
+                list.add(ChatSession(id, title, subj))
+                labels.add("$title ($subj)")
+            }
+        }
+        sessions = list
+        drawerListView.adapter = ArrayAdapter(this, android.R.layout.simple_list_item_1, labels)
+    }
+
+    private fun saveMessage(chatId: Long, role: String, content: String) {
+        val db = dbHelper.writableDatabase
+        val values = ContentValues().apply {
+            put("chat_id", chatId)
+            put("role", role)
+            put("content", content)
+            put("created_at", System.currentTimeMillis())
+        }
+        db.insert("messages", null, values)
+    }
+
+    private fun loadMessagesForChat(chatId: Long) {
+        chatContainer.removeAllViews()
+        val db = dbHelper.readableDatabase
+        db.rawQuery(
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id ASC",
+            arrayOf(chatId.toString())
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                appendBubble(cursor.getString(0), cursor.getString(1))
+            }
+        }
+        chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun getRecentMessages(chatId: Long): JSONArray {
+        val arr = JSONArray()
+        val db = dbHelper.readableDatabase
+        db.rawQuery(
+            "SELECT role, content FROM messages WHERE chat_id = ? ORDER BY id DESC LIMIT 10",
+            arrayOf(chatId.toString())
+        ).use { cursor ->
+            val temp = mutableListOf<Pair<String, String>>()
+            while (cursor.moveToNext()) {
+                temp.add(cursor.getString(0) to cursor.getString(1))
+            }
+            temp.reversed().forEach { (role, content) ->
+                arr.put(JSONObject().apply {
+                    put("role", role)
+                    put("content", content)
+                })
+            }
+        }
+        return arr
+    }
+
+    private fun appendBubble(role: String, text: String) {
+        val isUser = role == "user"
+        val wrapper = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = if (isUser) Gravity.END else Gravity.START
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.topMargin = 10
+            lp.bottomMargin = 10
+            layoutParams = lp
+        }
+
         val tv = TextView(this).apply {
-            text = txt
             textSize = 15f
             setTextColor(Color.WHITE)
-            setPadding(32, 24, 32, 24)
-            background = roundBg(if (isUser) "#1F6FEB" else "#21262D", 28f)
+            setPadding(28, 20, 28, 20)
+            background = if (isUser) {
+                cardDrawable("#1A73E8", "#1A73E8", 22f)
+            } else {
+                cardDrawable("#18191C", "#2A2D34", 22f)
+            }
+            val lp = LinearLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT,
+                ViewGroup.LayoutParams.WRAP_CONTENT
+            )
+            lp.width = (resources.displayMetrics.widthPixels * 0.80).toInt()
+            layoutParams = lp
         }
-        val p = LinearLayout.LayoutParams(-2, -2).apply {
-            gravity = if (isUser) Gravity.END else Gravity.START
-            bottomMargin = 18
-            if (isUser) marginStart = 80 else marginEnd = 80
-        }
-        chatContainer.addView(tv, p)
-        chatScroll.post { chatScroll.fullScroll(View.FOCUS_DOWN) }
+
+        val cleanText = text.replace("[UNLOCK]", "").trim()
+        markwon.setMarkdown(tv, cleanText)
+        wrapper.addView(tv)
+        chatContainer.addView(wrapper)
+        chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
     }
 
-    private fun authEmail(email: String, pass: String, isSignUp: Boolean) {
+    private fun sendUserMessage(text: String) {
+        saveMessage(currentChatId, "user", text)
+        appendBubble("user", text)
+
+        val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+        val provider = prefs.getString("provider", "groq") ?: "groq"
+        val customApiKey = prefs.getString("custom_api_key", "") ?: ""
+
         scope.launch {
             try {
-                val ep = if (isSignUp) "signup" else "token?grant_type=password"
-                val body = JSONObject().put("email", email).put("password", pass)
-                    .toString().toRequestBody("application/json".toMediaType())
+                val payload = JSONObject().apply {
+                    put("messages", getRecentMessages(currentChatId))
+                    put("subject", currentSubject)
+                    put("provider", provider)
+                    put("customApiKey", customApiKey)
+                }.toString().toRequestBody("application/json".toMediaType())
+
                 val req = Request.Builder()
-                    .url("${BuildConfig.SUPABASE_URL}/auth/v1/$ep")
-                    .addHeader("apikey", BuildConfig.SUPABASE_ANON_KEY)
-                    .addHeader("Content-Type", "application/json")
-                    .post(body).build()
-                val res = withContext(Dispatchers.IO) { client.newCall(req).execute().use { it.body?.string() ?: "{}" } }
-                val j = JSONObject(res)
-                val tok = j.optString("access_token")
-                if (tok.isNotEmpty()) {
-                    prefs.edit().putString("access_token", tok).apply()
-                    refreshScreenState()
-                } else {
-                    Toast.makeText(this@MainActivity, j.optString("msg", "Xatolik"), Toast.LENGTH_LONG).show()
-                }
-            } catch (e: Exception) {
-                Toast.makeText(this@MainActivity, e.message, Toast.LENGTH_LONG).show()
-            }
-        }
-    }
-
-    private fun sendChat(msg: String) {
-        addBubble(msg, true)
-        sendBtn.isEnabled = false
-        scope.launch {
-            try {
-                val tok = prefs.getString("access_token", "") ?: ""
-                val prov = prefs.getString("ai_provider", "groq") ?: "groq"
-                val key = prefs.getString("custom_api_key", "") ?: ""
-                val subj = prefs.getString("subject", "Turk tili (Yeni İstanbul A1/A2)") ?: "Turk tili (Yeni İstanbul A1/A2)"
-                val payload = JSONObject().put("message", msg).put("subject", subj).put("provider", prov)
-                val rb = Request.Builder()
                     .url("${BuildConfig.BACKEND_URL}/api/chat")
-                    .addHeader("Authorization", "Bearer $tok")
-                    .addHeader("x-ai-provider", prov)
                     .addHeader("Content-Type", "application/json")
-                    .post(payload.toString().toRequestBody("application/json".toMediaType()))
-                if (key.isNotEmpty()) rb.addHeader("x-api-key", key)
-                val resp = withContext(Dispatchers.IO) { client.newCall(rb.build()).execute() }
-                val j = JSONObject(resp.body?.string() ?: "{}")
-                if (resp.isSuccessful) {
-                    addBubble(j.optString("reply", ""), false)
-                    val mins = j.optInt("unlockedMinutes", 0)
-                    if (j.optBoolean("unlocked", false) && mins > 0) {
-                        prefs.edit().putLong("unlocked_until_ms", System.currentTimeMillis() + mins * 60_000L).apply()
-                        updateBanner()
+                    .post(payload)
+                    .build()
+
+                val replyRaw = withContext(Dispatchers.IO) {
+                    http.newCall(req).execute().use { resp ->
+                        val body = resp.body?.string().orEmpty()
+                        val obj = JSONObject(body)
+                        if (!resp.isSuccessful) {
+                            throw Exception(obj.optString("error", "AI so'rovida xatolik"))
+                        }
+                        obj.optString("reply", "")
                     }
-                } else if (resp.code == 401) {
-                    prefs.edit().remove("access_token").apply()
-                    refreshScreenState()
-                } else {
-                    addBubble("⚠ ${j.optString("error", "Xato")}", false)
+                }
+
+                saveMessage(currentChatId, "assistant", replyRaw)
+                appendBubble("assistant", replyRaw)
+
+                if (replyRaw.contains("[UNLOCK]")) {
+                    grantTemporaryUnlock(45)
                 }
             } catch (e: Exception) {
-                addBubble("⚠ ${e.message}", false)
-            } finally {
-                sendBtn.isEnabled = true
+                val errMsg = "Xatolik: ${e.message ?: "Internet yoki server bilan bog'lanib bo'lmadi"}"
+                appendBubble("assistant", errMsg)
             }
         }
     }
 
-    private fun openSettings() {
-        val lay = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; setPadding(40, 24, 40, 16) }
-        val subjBox = EditText(this).apply { setText(prefs.getString("subject", "Turk tili (Yeni İstanbul A1/A2)")) }
-        val provSp = Spinner(this).apply {
-            val arr = arrayOf("groq", "gemini", "openrouter")
-            adapter = ArrayAdapter(this@MainActivity, android.R.layout.simple_spinner_dropdown_item, arr)
-            setSelection(arr.indexOf(prefs.getString("ai_provider", "groq")).coerceAtLeast(0))
+    private fun grantTemporaryUnlock(minutes: Int) {
+        val unlockUntil = System.currentTimeMillis() + minutes * 60_000L
+        getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+            .edit().putLong("unlock_until", unlockUntil).apply()
+
+        val svcIntent = Intent(this, FocusLockService::class.java).apply {
+            action = FocusLockService.ACTION_UNLOCK_GRANTED
         }
-        val keyBox = EditText(this).apply { hint = "Shaxsiy API Key"; setText(prefs.getString("custom_api_key", "")) }
-        val updBtn = Button(this).apply { text = "Yangilanishni tekshirish"; setOnClickListener { checkGitHubUpdate(false) } }
-        val outBtn = Button(this).apply {
-            text = "Chiqish"; setTextColor(Color.RED)
-            setOnClickListener { prefs.edit().remove("access_token").apply(); refreshScreenState() }
+        ContextCompat.startForegroundService(this, svcIntent)
+        refreshStatusBadge()
+        Toast.makeText(this, "Tabriklaymiz! Ilovalar $minutes daqiqaga ochildi.", Toast.LENGTH_LONG).show()
+    }
+
+    private fun refreshStatusBadge() {
+        val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+        val unlockUntil = prefs.getLong("unlock_until", 0L)
+        val remainingMs = unlockUntil - System.currentTimeMillis()
+        if (remainingMs > 0L) {
+            val mins = (remainingMs / 60_000L) + 1
+            statusText.text = "Ochiq ($mins daq qoldi)"
+            statusText.setTextColor(Color.parseColor("#34D399"))
+        } else {
+            statusText.text = "Qulflangan (Dars kerak)"
+            statusText.setTextColor(Color.parseColor("#F87171"))
         }
-        lay.addView(subjBox); lay.addView(provSp); lay.addView(keyBox); lay.addView(updBtn); lay.addView(outBtn)
-        AlertDialog.Builder(this).setTitle("Sozlamalar").setView(lay)
+    }
+
+    private fun openPermissionsDialog() {
+        val hasUsage = hasUsageStatsPermission()
+        val hasOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
+
+        val msg = "1. Foydalanish statistikasi (Usage Access): ${if (hasUsage) "Yoqilgan" else "Kerak"}\\n" +
+            "2. Ilovalar ustida ko'rsatish (Display over other apps): ${if (hasOverlay) "Yoqilgan" else "Kerak"}\\n\\n" +
+            "Bu ruxsatlar Play Market siyosatiga mos ravishda chalg'ituvchi ilovalarni aniqlab, ogohlantirish oynasini ko'rsatish uchun ishlatiladi."
+
+        AlertDialog.Builder(this)
+            .setTitle("Ruxsatlar holati")
+            .setMessage(msg)
+            .setPositiveButton("Usage Access") { _, _ ->
+                startActivity(Intent(Settings.ACTION_USAGE_ACCESS_SETTINGS))
+            }
+            .setNeutralButton("Overlay ruxsati") { _, _ ->
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                    startActivity(
+                        Intent(
+                            Settings.ACTION_MANAGE_OVERLAY_PERMISSION,
+                            Uri.parse("package:$packageName")
+                        )
+                    )
+                }
+            }
+            .setNegativeButton("Yopish", null)
+            .show()
+    }
+
+    private fun openSettingsDialog() {
+        val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
+        val view = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(36, 20, 36, 12)
+        }
+
+        val subjectEt = EditText(this).apply {
+            hint = "Asosiy fan (masalan: Ingliz tili)"
+            setText(prefs.getString("subject", currentSubject))
+        }
+
+        val providerEt = EditText(this).apply {
+            hint = "AI provayder (groq, openai, gemini)"
+            setText(prefs.getString("provider", "groq"))
+        }
+
+        val keyEt = EditText(this).apply {
+            hint = "Shaxsiy API Key (ixtiyoriy)"
+            setText(prefs.getString("custom_api_key", ""))
+        }
+
+        val btnLockNow = Button(this).apply {
+            text = "HOZIR QULFLASH (Taymerni tugatish)"
+            setOnClickListener {
+                prefs.edit().putLong("unlock_until", 0L).apply()
+                refreshStatusBadge()
+                Toast.makeText(this@MainActivity, "Bloklash rejimi faollashtirildi", Toast.LENGTH_SHORT).show()
+            }
+        }
+
+        val btnLogout = Button(this).apply {
+            text = "AKKAUNTDAN CHIQISH"
+            setTextColor(Color.parseColor("#EF4444"))
+            setOnClickListener {
+                prefs.edit().remove("access_token").apply()
+                finishAffinity()
+                startActivity(Intent(this@MainActivity, MainActivity::class.java))
+            }
+        }
+
+        view.addView(subjectEt)
+        view.addView(providerEt)
+        view.addView(keyEt)
+        view.addView(btnLockNow)
+        view.addView(btnLogout)
+
+        AlertDialog.Builder(this)
+            .setTitle("Sozlamalar")
+            .setView(view)
             .setPositiveButton("Saqlash") { _, _ ->
+                val newSubj = subjectEt.text.toString().trim().ifEmpty { "Ingliz tili" }
+                currentSubject = newSubj
+                subjectBadge.text = "Fan: $currentSubject"
                 prefs.edit()
-                    .putString("subject", subjBox.text.toString().trim())
-                    .putString("ai_provider", provSp.selectedItem.toString())
-                    .putString("custom_api_key", keyBox.text.toString().trim()).apply()
-            }.setNegativeButton("Bekor", null).show()
+                    .putString("subject", newSubj)
+                    .putString("provider", providerEt.text.toString().trim().ifEmpty { "groq" })
+                    .putString("custom_api_key", keyEt.text.toString().trim())
+                    .apply()
+            }
+            .setNegativeButton("Bekor", null)
+            .show()
     }
 
-    private fun checkGitHubUpdate(silent: Boolean) {
-        scope.launch {
-            try {
-                val req = Request.Builder().url("https://api.github.com/repos/${BuildConfig.GITHUB_REPO}/releases/latest").build()
-                val raw = withContext(Dispatchers.IO) { client.newCall(req).execute().use { if (it.isSuccessful) it.body?.string() else null } }
-                if (raw == null) {
-                    if (!silent) Toast.makeText(this@MainActivity, "Reliz topilmadi", Toast.LENGTH_SHORT).show()
-                    return@launch
-                }
-                val j = JSONObject(raw)
-                val tag = j.optString("tag_name", "").removePrefix("v")
-                if (tag.isNotEmpty() && tag != BuildConfig.VERSION_NAME) {
-                    val assets = j.optJSONArray("assets") ?: JSONArray()
-                    for (i in 0 until assets.length()) {
-                        val a = assets.getJSONObject(i)
-                        if (a.optString("name").endsWith(".apk")) {
-                            val url = a.optString("browser_download_url")
-                            AlertDialog.Builder(this@MainActivity).setTitle("Yangi versiya v$tag")
-                                .setPositiveButton("Yuklash") { _, _ -> startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url))) }
-                                .setNegativeButton("Keyinroq", null).show()
-                            break
-                        }
-                    }
-                } else if (!silent) {
-                    Toast.makeText(this@MainActivity, "Eng oxirgi versiya", Toast.LENGTH_SHORT).show()
-                }
-            } catch (_: Exception) {}
+    private fun hasUsageStatsPermission(): Boolean {
+        val usm = getSystemService(Context.USAGE_STATS_SERVICE) as? UsageStatsManager ?: return false
+        val now = System.currentTimeMillis()
+        val stats = usm.queryUsageStats(UsageStatsManager.INTERVAL_DAILY, now - 60_000L, now)
+        return !stats.isNullOrEmpty()
+    }
+
+    private fun startMonitoringServiceIfPermitted() {
+        val hasOverlay = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) Settings.canDrawOverlays(this) else true
+        if (hasUsageStatsPermission() && hasOverlay) {
+            ContextCompat.startForegroundService(this, Intent(this, FocusLockService::class.java))
         }
     }
 
-    private fun roundBg(hex: String, r: Float) = GradientDrawable().apply { setColor(Color.parseColor(hex)); cornerRadius = r }
-    private fun lp(mb: Int) = LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = mb }
-    override fun onDestroy() { super.onDestroy(); scope.cancel() }
+    private fun requestNotificationPermissionIfNeeded() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                ActivityCompat.requestPermissions(this, arrayOf(Manifest.permission.POST_NOTIFICATIONS), 301)
+            }
+        }
+    }
+
+    private fun cardDrawable(fillHex: String, strokeHex: String, radiusPx: Float): GradientDrawable {
+        return GradientDrawable().apply {
+            setColor(Color.parseColor(fillHex))
+            cornerRadius = radiusPx
+            setStroke(2, Color.parseColor(strokeHex))
+        }
+    }
+
+    override fun onDestroy() {
+        uiHandler.removeCallbacks(timerRunnable)
+        scope.cancel()
+        super.onDestroy()
+    }
 }
 """
 
-with open("app/src/main/java/uz/revilend/aifocuslock/MainActivity.kt", "w", encoding="utf-8") as f:
-    f.write(code.strip() + "\n")
-  
+(root / "app/src/main/java/uz/revilend/aifocuslock/MainActivity.kt").write_text(main_activity, encoding="utf-8")
+print("Updated MainActivity.kt")
