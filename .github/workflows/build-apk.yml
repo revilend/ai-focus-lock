@@ -25,6 +25,33 @@ jobs:
         run: |
           python make_app.py
           python make_ui.py
+          mkdir -p app/src/main/res/drawable app/src/main/res/mipmap-anydpi-v26 app/src/main/res/values
+          cat << 'EOF' > app/src/main/res/drawable/ic_launcher_fg.xml
+          <vector xmlns:android="http://schemas.android.com/apk/res/android"
+              android:width="108dp"
+              android:height="108dp"
+              android:viewportWidth="108"
+              android:viewportHeight="108">
+              <path
+                  android:fillColor="#00E5FF"
+                  android:pathData="M54,28A14,14 0 0,0 40,42V48H36A4,4 0 0,0 32,52V76A4,4 0 0,0 36,80H72A4,4 0 0,0 76,76V52A4,4 0 0,0 72,48H68V42A14,14 0 0,0 54,28ZM46,42A8,8 0 0,1 62,42V48H46V42Z"/>
+          </vector>
+          EOF
+          cat << 'EOF' > app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml
+          <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
+              <background android:drawable="@android:color/black"/>
+              <foreground android:drawable="@drawable/ic_launcher_fg"/>
+          </adaptive-icon>
+          EOF
+          cp app/src/main/res/mipmap-anydpi-v26/ic_launcher.xml app/src/main/res/mipmap-anydpi-v26/ic_launcher_round.xml
+          cat << 'EOF' > app/src/main/res/values/styles.xml
+          <resources>
+              <style name="Theme.FocusLockAI" parent="Theme.MaterialComponents.DayNight.NoActionBar">
+                  <item name="android:statusBarColor">#0A0E17</item>
+                  <item name="android:navigationBarColor">#0A0E17</item>
+              </style>
+          </resources>
+          EOF
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
