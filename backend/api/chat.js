@@ -7,12 +7,13 @@ export default async function handler(req, res) {
   if (req.method !== 'POST') return res.status(405).json({ error: 'Method not allowed' });
 
   try {
+    const body = typeof req.body === 'string' ? JSON.parse(req.body) : (req.body || {});
     const {
       messages = [],
       subject = 'Ingliz tili',
       provider = 'groq',
       customApiKey = ''
-    } = req.body || {};
+    } = body;
 
     const systemPrompt = `Sen FocusLock AI — foydalanuvchiga o'qishda yordam beradigan aqlli murabbiysan.
 Joriy fan yoki mavzu: "${subject}".
@@ -25,22 +26,17 @@ QOIDALAR:
 5. Agar natija 85% dan past bo'lsa, [UNLOCK] yozma va xatolarni to'g'rilab qayta topshirishni so'ra.
 6. Hech qachon [UNLOCK] o'rniga **** yoki boshqa belgi ishlatma. Javoblarni tabiiy va ravon o'zbek tilida yoz.`;
 
+    const safeMessages = Array.isArray(messages) ? messages.slice(-12) : [];
     const apiMessages = [
       { role: 'system', content: systemPrompt },
-      ...messages.slice(-12)
+      ...safeMessages
     ];
 
-    let apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
-    let apiKey = customApiKey?.trim() || process.env.GROQ_API_KEY;
-    let model = 'llama-3.3-70b-versatile';
-
-    if (provider === 'openai') {
-      apiUrl = 'https://api.openai.com/v1/chat/completions';
-      apiKey = customApiKey?.trim() || process.env.OPENAI_API_KEY;
-      model = 'gpt-4o-mini';
-    } else if (provider === 'gemini') {
+    if (provider === 'gemini') {
       const gKey = customApiKey?.trim() || process.env.GEMINI_API_KEY;
-      if (!gKey) return res.status(400).json({ error: 'Gemini API kaliti topilmadi' });
+      if (!gKey) {
+        return res.status(400).json({ error: 'Serverda yoki sozlamalarda Gemini API kaliti sozlanmagan.' });
+      }
 
       const gRes = await fetch(
         `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${gKey}`,
@@ -49,7 +45,7 @@ QOIDALAR:
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents: messages.slice(-12).map(m => ({
+            contents: safeMessages.map(m => ({
               role: m.role === 'assistant' ? 'model' : 'user',
               parts: [{ text: m.content }]
             }))
@@ -57,12 +53,50 @@ QOIDALAR:
         }
       );
       const gData = await gRes.json();
+      if (!gRes.ok) {
+        return res.status(gRes.status).json({ error: gData?.error?.message || 'Gemini API xatosi' });
+      }
       const reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text || 'Javob olinmadi.';
       return res.status(200).json({ reply, unlocked: reply.includes('[UNLOCK]') });
     }
 
+    let apiUrl = 'https://api.groq.com/openai/v1/chat/completions';
+    let apiKey = customApiKey?.trim() || process.env.GROQ_API_KEY;
+    let model = 'llama-3.1-8b-instant';
+
+    if (provider === 'openai') {
+      apiUrl = 'https://api.openai.com/v1/chat/completions';
+      apiKey = customApiKey?.trim() || process.env.OPENAI_API_KEY;
+      model = 'gpt-4o-mini';
+    }
+
     if (!apiKey) {
-      return res.status(400).json({ error: 'Serverda API kaliti sozlanmagan.' });
+      return res.status(400).json({
+        error: "Serverda API kaliti sozlanmagan. Vercel Environment Variables'ga GROQ_API_KEY qo'shing yoki ilova sozlamalariga kalit kiriting."
+      });
+    }
+
+    if (provider !== 'openai') {
+      try {
+        const modelsRes = await fetch('https://api.groq.com/openai/v1/models', {
+          headers: { Authorization: `Bearer ${apiKey}` }
+        });
+        if (modelsRes.ok) {
+          const modelsJson = await modelsRes.json();
+          const ids = (modelsJson.data || [])
+            .map(m => m.id)
+            .filter(id => id && !/whisper|guard|tts|embed/i.test(id));
+          const preferred = [
+            'llama-3.3-70b-versatile',
+            'llama-3.1-8b-instant',
+            'gemma2-9b-it',
+            'mixtral-8x7b-32768'
+          ];
+          model = preferred.find(m => ids.includes(m)) || ids[0] || model;
+        }
+      } catch (_) {
+        // Standart model bilan davom etiladi
+      }
     }
 
     const response = await fetch(apiUrl, {
@@ -87,6 +121,7 @@ QOIDALAR:
     const reply = data.choices?.[0]?.message?.content || 'Javob olinmadi.';
     return res.status(200).json({
       reply,
+      model,
       unlocked: reply.includes('[UNLOCK]')
     });
   } catch (err) {
