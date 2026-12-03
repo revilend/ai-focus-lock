@@ -13,6 +13,8 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Color
 import android.graphics.Typeface
 import android.graphics.drawable.ColorDrawable
@@ -23,14 +25,20 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.Process
+import android.provider.OpenableColumns
 import android.provider.Settings
 import android.text.InputType
+import android.util.Base64
 import android.util.TypedValue
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
 import android.view.Window
 import android.view.WindowManager
+import android.webkit.JavascriptInterface
+import android.webkit.WebChromeClient
+import android.webkit.WebView
+import android.webkit.WebViewClient
 import android.widget.ArrayAdapter
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -38,6 +46,7 @@ import android.widget.ScrollView
 import android.widget.Spinner
 import android.widget.TextView
 import android.widget.Toast
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
@@ -55,6 +64,8 @@ import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.nio.charset.Charset
 import java.util.concurrent.TimeUnit
 
 class ChatDbHelper(context: Context) : SQLiteOpenHelper(context, "focuslock_chats.db", null, 1) {
@@ -90,7 +101,7 @@ class MainActivity : AppCompatActivity() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main)
     private val http = OkHttpClient.Builder()
         .connectTimeout(30, TimeUnit.SECONDS)
-        .readTimeout(60, TimeUnit.SECONDS)
+        .readTimeout(90, TimeUnit.SECONDS)
         .build()
 
     private lateinit var markwon: Markwon
@@ -103,13 +114,32 @@ class MainActivity : AppCompatActivity() {
     private lateinit var subjectTitle: TextView
     private lateinit var inputPrompt: EditText
     private lateinit var btnSend: TextView
+    private lateinit var attachmentBar: LinearLayout
+    private lateinit var attachmentLabel: TextView
 
     private var currentChatId: Long = -1L
     private var currentSubject: String = "Turk tili"
     private var sessions: List<ChatSession> = emptyList()
     private var currentScreen: String = "none"
     private var typingBubble: View? = null
+
+    private var pendingImageBase64: String? = null
+    private var pendingFileName: String? = null
+    private var pendingFileText: String? = null
+
     private val uiHandler = Handler(Looper.getMainLooper())
+
+    private val pickImageLauncher = registerForActivityResult(ActivityResultContracts.GetContent()) { uri ->
+        if (uri != null) handlePickedImage(uri)
+    }
+
+    private val takePhotoLauncher = registerForActivityResult(ActivityResultContracts.TakePicturePreview()) { bitmap ->
+        if (bitmap != null) handleCapturedBitmap(bitmap)
+    }
+
+    private val pickFileLauncher = registerForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) handlePickedFile(uri)
+    }
 
     private val timerRunnable = object : Runnable {
         override fun run() {
@@ -250,7 +280,7 @@ class MainActivity : AppCompatActivity() {
         }
 
         val subtitle = TextView(this).apply {
-            text = "Kunlik maqsadingiz bo'yicha reja tuzing, o'rganing va chalg'ituvchi ilovalarni oching."
+            text = "Lug'at rasmi yoki fayl yuklang, reja tuzing, HTML test yeching va ilovalarni oching."
             textSize = 14f
             setTextColor(Color.parseColor("#94A3B8"))
             gravity = Gravity.CENTER
@@ -653,23 +683,65 @@ class MainActivity : AppCompatActivity() {
         }
         chatScrollView.addView(chatContainer)
 
-        val inputWrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
-            gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(10), dp(12), dp(14))
+        val bottomDock = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(12), dp(8), dp(12), dp(14))
             setBackgroundColor(Color.parseColor("#0E131F"))
         }
+
+        attachmentBar = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            visibility = View.GONE
+            setPadding(dp(12), dp(8), dp(10), dp(8))
+            background = roundRect("#162238", "#2563EB", 14f)
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = dp(8)
+            layoutParams = lp
+        }
+
+        attachmentLabel = TextView(this).apply {
+            textSize = 12f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#93C5FD"))
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val btnClearAttachment = TextView(this).apply {
+            text = "✕"
+            textSize = 13f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.parseColor("#F87171"))
+            gravity = Gravity.CENTER
+            layoutParams = LinearLayout.LayoutParams(dp(28), dp(28))
+            setOnClickListener { clearPendingAttachment() }
+        }
+
+        attachmentBar.addView(attachmentLabel)
+        attachmentBar.addView(btnClearAttachment)
 
         val pillBox = LinearLayout(this).apply {
             orientation = LinearLayout.HORIZONTAL
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(16), dp(4), dp(6), dp(4))
+            setPadding(dp(6), dp(4), dp(6), dp(4))
             background = roundRect("#151C2B", "#26334D", 26f)
             layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
         }
 
+        val btnPlus = TextView(this).apply {
+            text = "+"
+            textSize = 22f
+            setTextColor(Color.parseColor("#E2E8F0"))
+            gravity = Gravity.CENTER
+            background = roundRect("#1E293B", "#334155", 20f)
+            val lp = LinearLayout.LayoutParams(dp(40), dp(40))
+            lp.rightMargin = dp(10)
+            layoutParams = lp
+            setOnClickListener { showGeminiPlusMenu() }
+        }
+
         inputPrompt = EditText(this).apply {
-            hint = "Maqsad yozing, mavzu so'rang yoki 'Dars boshlaymiz'..."
+            hint = "Rasm/fayl yuklang, maqsad yozing yoki savol bering..."
             setTextColor(Color.parseColor("#F8FAFC"))
             setHintTextColor(Color.parseColor("#64748B"))
             textSize = 14f
@@ -689,21 +761,28 @@ class MainActivity : AppCompatActivity() {
             layoutParams = LinearLayout.LayoutParams(dp(40), dp(40))
             setOnClickListener {
                 val text = inputPrompt.text.toString().trim()
-                if (text.isNotEmpty()) {
+                if (text.isNotEmpty() || pendingImageBase64 != null || !pendingFileText.isNullOrBlank()) {
+                    val promptToSend = text.ifEmpty {
+                        if (pendingImageBase64 != null) "Ushbu rasmdagi lug'at va ma'lumotlarni o'qib tushuntir."
+                        else "Ushbu fayldagi ma'lumotlarni tahlil qil va o'rgat."
+                    }
                     inputPrompt.setText("")
-                    sendUserMessage(text)
+                    sendUserMessage(promptToSend)
                 }
             }
         }
 
+        pillBox.addView(btnPlus)
         pillBox.addView(inputPrompt)
         pillBox.addView(btnSend)
-        inputWrapper.addView(pillBox)
+
+        bottomDock.addView(attachmentBar)
+        bottomDock.addView(pillBox)
 
         mainColumn.addView(topBar)
         mainColumn.addView(divider)
         mainColumn.addView(chatScrollView)
-        mainColumn.addView(inputWrapper)
+        mainColumn.addView(bottomDock)
 
         val drawerPanel = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -779,6 +858,227 @@ class MainActivity : AppCompatActivity() {
         refreshStatusBadge()
         uiHandler.removeCallbacks(timerRunnable)
         uiHandler.post(timerRunnable)
+    }
+
+    private fun showGeminiPlusMenu() {
+        val dialog = Dialog(this).apply {
+            requestWindowFeature(Window.FEATURE_NO_TITLE)
+            window?.setBackgroundDrawable(ColorDrawable(Color.TRANSPARENT))
+            window?.setGravity(Gravity.BOTTOM)
+            window?.setLayout(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+        }
+
+        val sheet = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setPadding(dp(20), dp(14), dp(20), dp(28))
+            background = GradientDrawable().apply {
+                setColor(Color.parseColor("#131823"))
+                setStroke(2, Color.parseColor("#243044"))
+                val r = dpf(26f)
+                cornerRadii = floatArrayOf(r, r, r, r, 0f, 0f, 0f, 0f)
+            }
+        }
+
+        val handle = View(this).apply {
+            background = roundRect("#334155", "#334155", 50f)
+            val lp = LinearLayout.LayoutParams(dp(42), dp(4))
+            lp.gravity = Gravity.CENTER_HORIZONTAL
+            lp.bottomMargin = dp(18)
+            layoutParams = lp
+        }
+
+        val mediaRow = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+            lp.bottomMargin = dp(18)
+            layoutParams = lp
+        }
+
+        fun mediaTile(icon: String, label: String, onClick: () -> Unit): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                gravity = Gravity.CENTER
+                setPadding(dp(8), dp(16), dp(8), dp(16))
+                background = roundRect("#1B2333", "#2A364F", 18f)
+                val lp = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                lp.leftMargin = dp(5)
+                lp.rightMargin = dp(5)
+                layoutParams = lp
+
+                val tvIcon = TextView(this@MainActivity).apply {
+                    text = icon
+                    textSize = 24f
+                    gravity = Gravity.CENTER
+                }
+                val tvLbl = TextView(this@MainActivity).apply {
+                    text = label
+                    textSize = 13f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                    gravity = Gravity.CENTER
+                    setPadding(0, dp(6), 0, 0)
+                }
+                addView(tvIcon)
+                addView(tvLbl)
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
+                }
+            }
+        }
+
+        mediaRow.addView(mediaTile("🖼", "Suratlar") {
+            pickImageLauncher.launch("image/*")
+        })
+        mediaRow.addView(mediaTile("📷", "Kamera") {
+            takePhotoLauncher.launch(null)
+        })
+        mediaRow.addView(mediaTile("📎", "Fayllar") {
+            pickFileLauncher.launch(arrayOf("*/*"))
+        })
+
+        fun actionRow(icon: String, title: String, desc: String, onClick: () -> Unit): LinearLayout {
+            return LinearLayout(this).apply {
+                orientation = LinearLayout.HORIZONTAL
+                gravity = Gravity.CENTER_VERTICAL
+                setPadding(dp(12), dp(12), dp(12), dp(12))
+                background = roundRect("#101520", "#1E293B", 16f)
+                val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
+                lp.bottomMargin = dp(10)
+                layoutParams = lp
+
+                val tvIcon = TextView(this@MainActivity).apply {
+                    text = icon
+                    textSize = 20f
+                    gravity = Gravity.CENTER
+                    val ilp = LinearLayout.LayoutParams(dp(38), dp(38))
+                    ilp.rightMargin = dp(12)
+                    layoutParams = ilp
+                }
+                val col = LinearLayout(this@MainActivity).apply {
+                    orientation = LinearLayout.VERTICAL
+                    layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+                }
+                val tvTitle = TextView(this@MainActivity).apply {
+                    text = title
+                    textSize = 15f
+                    setTypeface(typeface, Typeface.BOLD)
+                    setTextColor(Color.parseColor("#F8FAFC"))
+                }
+                val tvDesc = TextView(this@MainActivity).apply {
+                    text = desc
+                    textSize = 12f
+                    setTextColor(Color.parseColor("#94A3B8"))
+                }
+                col.addView(tvTitle)
+                col.addView(tvDesc)
+                addView(tvIcon)
+                addView(col)
+                setOnClickListener {
+                    dialog.dismiss()
+                    onClick()
+                }
+            }
+        }
+
+        val htmlQuizAction = actionRow(
+            icon = "📝",
+            title = "Interaktiv HTML test tuzish",
+            desc = "Lug'at yoki mavzu asosida o'yinli test yaratadi (85%+ = qulf ochiladi)"
+        ) {
+            sendUserMessage("Hozirgi mavzu yoki yuklangan lug'at asosida 8 ta savoldan iborat interaktiv HTML test tuzib ber.")
+        }
+
+        val planAction = actionRow(
+            icon = "🎯",
+            title = "Kunlik maqsad va reja",
+            desc = "Bugungi o'quv maqsadingiz bo'yicha bosqichma-bosqich reja tuzish"
+        ) {
+            inputPrompt.setText("Bugungi maqsadim: ")
+            inputPrompt.setSelection(inputPrompt.text.length)
+            inputPrompt.requestFocus()
+        }
+
+        sheet.addView(handle)
+        sheet.addView(mediaRow)
+        sheet.addView(htmlQuizAction)
+        sheet.addView(planAction)
+        dialog.setContentView(sheet)
+        dialog.show()
+    }
+
+    private fun handlePickedImage(uri: Uri) {
+        try {
+            contentResolver.openInputStream(uri)?.use { stream ->
+                val bmp = BitmapFactory.decodeStream(stream)
+                if (bmp != null) handleCapturedBitmap(bmp)
+            }
+        } catch (e: Exception) {
+            Toast.makeText(this, "Rasmni ochishda xatolik", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun handleCapturedBitmap(bitmap: Bitmap) {
+        val maxDim = 1024
+        val ratio = minOf(maxDim.toFloat() / bitmap.width, maxDim.toFloat() / bitmap.height, 1f)
+        val scaled = if (ratio < 1f) {
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true
+            )
+        } else {
+            bitmap
+        }
+        val out = ByteArrayOutputStream()
+        scaled.compress(Bitmap.CompressFormat.JPEG, 78, out)
+        val b64 = Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+
+        pendingImageBase64 = b64
+        pendingFileName = "lugat_rasm.jpg"
+        pendingFileText = null
+        attachmentLabel.text = "🖼 Rasm biriktirildi (AI o'qishga tayyor)"
+        attachmentBar.visibility = View.VISIBLE
+    }
+
+    private fun handlePickedFile(uri: Uri) {
+        try {
+            var name = "hujjat.txt"
+            contentResolver.query(uri, null, null, null, null)?.use { c ->
+                val idx = c.getColumnIndex(OpenableColumns.DISPLAY_NAME)
+                if (idx >= 0 && c.moveToFirst()) {
+                    name = c.getString(idx) ?: name
+                }
+            }
+            val bytes = contentResolver.openInputStream(uri)?.use { it.readBytes() } ?: ByteArray(0)
+            val rawText = String(bytes, Charset.forName("UTF-8"))
+            val cleaned = rawText
+                .replace(Regex("[\x00-\x08\x0B\x0C\x0E-\x1F]"), " ")
+                .replace(Regex("\s+"), " ")
+                .trim()
+                .take(12000)
+
+            if (cleaned.length < 5) {
+                Toast.makeText(this, "Fayldan matn o'qib bo'lmadi. Rasmga olib yuklab ko'ring.", Toast.LENGTH_LONG).show()
+                return
+            }
+
+            pendingFileName = name
+            pendingFileText = cleaned
+            pendingImageBase64 = null
+            attachmentLabel.text = "📄 $name (${cleaned.length} belgi)"
+            attachmentBar.visibility = View.VISIBLE
+        } catch (e: Exception) {
+            Toast.makeText(this, "Faylni o'qishda xatolik", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    private fun clearPendingAttachment() {
+        pendingImageBase64 = null
+        pendingFileName = null
+        pendingFileText = null
+        attachmentBar.visibility = View.GONE
     }
 
     private fun showSmoothNewChatDialog() {
@@ -886,9 +1186,9 @@ class MainActivity : AppCompatActivity() {
         subjectTitle.text = currentSubject
 
         val greeting = "Salom! **$currentSubject** bo'yicha darsga xush kelibsiz.\n\n" +
-            "• **Maqsad qo'ying:** masalan, *'Bugun 20 ta so'z yodlayman'* yoki *'Bugun şu mavzuni tugataman'* deb yozing — birga reja tuzamiz.\n" +
-            "• **O'rganing:** tushunmagan qoida yoki mavzuni so'rang.\n" +
-            "• **Qulfni oching:** **'Dars boshlaymiz'** deb 5 ta mashqni 85%+ bajarsangiz, ilovalar 45 daqiqaga ochiladi."
+            "• **+** tugmasi orqali lug'at rasmi yoki fayl yuklang — AI o'qib savollar va **interaktiv HTML test** tuzadi.\n" +
+            "• **Maqsad qo'ying:** *'Bugun 20 ta so'z yodlayman'* deb reja tuzing.\n" +
+            "• **Qulfni oching:** Test yoki mashqda **85%+** to'plasangiz, ilovalar 45 daqiqaga ochiladi."
         saveMessage(newId, "assistant", greeting)
         refreshDrawerSessions()
         loadMessagesForChat(newId)
@@ -997,7 +1297,14 @@ class MainActivity : AppCompatActivity() {
         ).use { cursor ->
             val temp = mutableListOf<Pair<String, String>>()
             while (cursor.moveToNext()) {
-                temp.add(cursor.getString(0) to cursor.getString(1))
+                val content = cursor.getString(1)
+                // HTML kodini tarixda qisqartirib yuborish (token tejash uchun)
+                val trimmed = if (content.contains("```html")) {
+                    content.replace(Regex("```html[\s\S]*?```"), "[Interaktiv HTML test yaratildi]")
+                } else {
+                    content
+                }
+                temp.add(cursor.getString(0) to trimmed)
             }
             temp.reversed().forEach { (role, content) ->
                 arr.put(JSONObject().apply {
@@ -1009,10 +1316,21 @@ class MainActivity : AppCompatActivity() {
         return arr
     }
 
+    private fun extractHtmlBlock(text: String): String? {
+        val regex = Regex("```html\s*([\s\S]*?)```", RegexOption.IGNORE_CASE)
+        val match = regex.find(text)
+        if (match != null) return match.groupValues[1].trim()
+        val docIdx = text.indexOf("<!DOCTYPE html", ignoreCase = true)
+        if (docIdx >= 0) return text.substring(docIdx).trim()
+        return null
+    }
+
     private fun appendBubble(role: String, text: String, animate: Boolean = true) {
         val isUser = role == "user"
+        val htmlCode = if (!isUser) extractHtmlBlock(text) else null
+
         val wrapper = LinearLayout(this).apply {
-            orientation = LinearLayout.HORIZONTAL
+            orientation = LinearLayout.VERTICAL
             gravity = if (isUser) Gravity.END else Gravity.START
             val lp = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT)
             lp.topMargin = dp(4)
@@ -1032,6 +1350,14 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
+        var displayText = text.replace("[UNLOCK]", "").trim()
+        if (htmlCode != null) {
+            displayText = displayText
+                .replace(Regex("```html[\s\S]*?```", RegexOption.IGNORE_CASE), "")
+                .trim()
+                .ifEmpty { "Interaktiv HTML test tayyor! Boshlash uchun quyidagi tugmani bosing." }
+        }
+
         val tv = TextView(this).apply {
             textSize = 15f
             setLineSpacing(dpf(2f), 1.05f)
@@ -1045,9 +1371,46 @@ class MainActivity : AppCompatActivity() {
             )
         }
 
-        val cleanText = text.replace("[UNLOCK]", "").trim()
-        markwon.setMarkdown(tv, cleanText)
+        markwon.setMarkdown(tv, displayText)
         wrapper.addView(tv)
+
+        if (htmlCode != null) {
+            val quizCard = LinearLayout(this).apply {
+                orientation = LinearLayout.VERTICAL
+                setPadding(dp(16), dp(14), dp(16), dp(14))
+                background = roundRect("#0F233C", "#2563EB", 18f)
+                val lp = LinearLayout.LayoutParams(
+                    (resources.displayMetrics.widthPixels * 0.78).toInt(),
+                    ViewGroup.LayoutParams.WRAP_CONTENT
+                )
+                lp.topMargin = dp(8)
+                layoutParams = lp
+            }
+
+            val qTitle = TextView(this).apply {
+                text = "📝 Interaktiv HTML test"
+                textSize = 15f
+                setTypeface(typeface, Typeface.BOLD)
+                setTextColor(Color.WHITE)
+            }
+
+            val qSub = TextView(this).apply {
+                text = "85% va undan yuqori natija olsangiz, ilovalar avtomatik ochiladi."
+                textSize = 12f
+                setTextColor(Color.parseColor("#93C5FD"))
+                setPadding(0, dp(4), 0, dp(12))
+            }
+
+            val btnLaunch = makeSmoothButton("Testni boshlash ▶", "#2563EB", "#60A5FA", Color.WHITE, 12f).apply {
+                layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(42))
+                setOnClickListener { openHtmlQuizModal(htmlCode) }
+            }
+
+            quizCard.addView(qTitle)
+            quizCard.addView(qSub)
+            quizCard.addView(btnLaunch)
+            wrapper.addView(quizCard)
+        }
 
         if (animate) {
             wrapper.alpha = 0f
@@ -1058,6 +1421,73 @@ class MainActivity : AppCompatActivity() {
             chatContainer.addView(wrapper)
         }
         chatScrollView.post { chatScrollView.fullScroll(View.FOCUS_DOWN) }
+    }
+
+    private fun openHtmlQuizModal(rawHtml: String) {
+        val dialog = Dialog(this, android.R.style.Theme_Black_NoTitleBar_Fullscreen)
+        val root = LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            setBackgroundColor(Color.parseColor("#090C12"))
+        }
+
+        val header = LinearLayout(this).apply {
+            orientation = LinearLayout.HORIZONTAL
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+            setBackgroundColor(Color.parseColor("#0E131F"))
+        }
+
+        val title = TextView(this).apply {
+            text = "Interaktiv test ($currentSubject)"
+            textSize = 16f
+            setTypeface(typeface, Typeface.BOLD)
+            setTextColor(Color.WHITE)
+            layoutParams = LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f)
+        }
+
+        val btnClose = makeSmoothButton("Yopish", "#1E293B", "#334155", Color.parseColor("#F87171"), 10f).apply {
+            layoutParams = LinearLayout.LayoutParams(dp(78), dp(36))
+            setOnClickListener { dialog.dismiss() }
+        }
+
+        header.addView(title)
+        header.addView(btnClose)
+
+        val webView = WebView(this).apply {
+            layoutParams = LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1f)
+            setBackgroundColor(Color.parseColor("#090C12"))
+            settings.javaScriptEnabled = true
+            settings.domStorageEnabled = true
+            webChromeClient = WebChromeClient()
+            webViewClient = WebViewClient()
+        }
+
+        webView.addJavascriptInterface(object : Any() {
+            @JavascriptInterface
+            fun onQuizFinished(percent: Int, correct: Int, total: Int) {
+                uiHandler.post {
+                    dialog.dismiss()
+                    val passed = percent >= 85
+                    val resultMsg = if (passed) {
+                        "🎉 **HTML test yakunlandi!**\nNatija: **$correct / $total ($percent%)** — A'lo! Chalg'ituvchi ilovalar 45 daqiqaga ochildi."
+                    } else {
+                        "📊 **HTML test yakunlandi.**\nNatija: **$correct / $total ($percent%)** — Qulfni ochish uchun kamida **85%** kerak. Xatolarni ko'rib qayta urinib ko'ring!"
+                    }
+                    saveMessage(currentChatId, "assistant", resultMsg)
+                    appendBubble("assistant", resultMsg, animate = true)
+                    if (passed) {
+                        grantTemporaryUnlock(45)
+                    }
+                }
+            }
+        }, "FocusLockBridge")
+
+        root.addView(header)
+        root.addView(webView)
+        dialog.setContentView(root)
+        dialog.show()
+
+        webView.loadDataWithBaseURL(null, rawHtml, "text/html", "UTF-8", null)
     }
 
     private fun showTypingIndicator() {
@@ -1071,7 +1501,7 @@ class MainActivity : AppCompatActivity() {
             layoutParams = lp
         }
         val tv = TextView(this).apply {
-            text = "AI yozmoqda..."
+            text = "AI tahlil qilmoqda..."
             textSize = 13f
             setTextColor(Color.parseColor("#94A3B8"))
             setPadding(dp(14), dp(10), dp(14), dp(10))
@@ -1088,7 +1518,7 @@ class MainActivity : AppCompatActivity() {
         typingBubble = null
     }
 
-    private fun resolveAvailableGroqModel(apiKey: String): String {
+    private fun resolveAvailableGroqModel(apiKey: String, needVision: Boolean): String {
         val req = Request.Builder()
             .url("https://api.groq.com/openai/v1/models")
             .addHeader("Authorization", "Bearer $apiKey")
@@ -1112,31 +1542,59 @@ class MainActivity : AppCompatActivity() {
                     !lower.contains("guard") &&
                     !lower.contains("tts") &&
                     !lower.contains("embed") &&
-                    !lower.contains("audio") &&
-                    !lower.contains("vision")
+                    !lower.contains("audio")
                 ) {
                     available.add(rawId)
                 }
             }
+            if (needVision) {
+                val visionPreferred = listOf(
+                    "meta-llama/llama-4-scout-17b-16e-instruct",
+                    "meta-llama/llama-4-maverick-17b-128e-instruct",
+                    "llama-3.2-90b-vision-preview",
+                    "llama-3.2-11b-vision-preview"
+                )
+                return visionPreferred.firstOrNull { it in available }
+                    ?: available.firstOrNull { it.lowercase().contains("vision") || it.lowercase().contains("llama-4") }
+                    ?: throw Exception("Bu Groq kalitida rasm o'qiydigan Vision modeli topilmadi")
+            }
+            val textOnly = available.filter { !it.lowercase().contains("vision") }
             val preferred = listOf(
                 "llama-3.3-70b-versatile",
                 "llama-3.1-8b-instant",
                 "gemma2-9b-it",
                 "mixtral-8x7b-32768"
             )
-            return preferred.firstOrNull { it in available }
-                ?: available.firstOrNull {
+            return preferred.firstOrNull { it in textOnly }
+                ?: textOnly.firstOrNull {
                     val l = it.lowercase()
                     l.contains("llama") || l.contains("qwen") || l.contains("gemma") || l.contains("mixtral")
                 }
-                ?: available.firstOrNull()
+                ?: textOnly.firstOrNull()
                 ?: throw Exception("Bu Groq kalitida faol chat modeli topilmadi")
         }
     }
 
     private fun sendUserMessage(text: String) {
-        saveMessage(currentChatId, "user", text)
-        appendBubble("user", text, animate = true)
+        val imgB64 = pendingImageBase64
+        val fileName = pendingFileName
+        val fileText = pendingFileText
+        clearPendingAttachment()
+
+        val userBubbleDisplay = when {
+            imgB64 != null -> "🖼 [Lug'at/Dars rasmi]\n$text"
+            !fileText.isNullOrBlank() -> "📄 [$fileName]\n$text"
+            else -> text
+        }
+
+        val messageForHistory = if (!fileText.isNullOrBlank()) {
+            "$text\n\n[Yuklangan fayl ($fileName) matni]:\n$fileText"
+        } else {
+            userBubbleDisplay
+        }
+
+        saveMessage(currentChatId, "user", messageForHistory)
+        appendBubble("user", userBubbleDisplay, animate = true)
         showTypingIndicator()
 
         val prefs = getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)
@@ -1147,31 +1605,51 @@ class MainActivity : AppCompatActivity() {
             try {
                 val replyRaw = withContext(Dispatchers.IO) {
                     if (provider.equals("groq", ignoreCase = true) && customApiKey.isNotBlank()) {
-                        val activeModel = resolveAvailableGroqModel(customApiKey)
+                        val activeModel = resolveAvailableGroqModel(customApiKey, needVision = imgB64 != null)
                         val msgs = JSONArray()
                         msgs.put(JSONObject().apply {
                             put("role", "system")
                             put(
                                 "content",
-                                "Sen FocusLock AI — foydalanuvchiga maqsad qo'yish, o'quv reja tuzish, yangi bilimlarni sodda o'rgatish va sinovdan o'tkazishda yordam beradigan shaxsiy AI ustozsan. Joriy fan: $currentSubject. " +
+                                "Sen FocusLock AI — foydalanuvchiga rasm va fayllardan lug'at/mavzularni o'qib o'rgatadigan, maqsad bo'yicha reja tuzadigan, savol-javob va interaktiv HTML test yaratadigan shaxsiy AI ustozsan. Joriy fan: $currentSubject. " +
                                     "QOIDALAR: " +
-                                    "1) MAQSAD VA REJA REJIMI: Foydalanuvchi o'z maqsadini aytsa (masalan: 'bugun shu mavzuni tugataman', 'bugun 20 ta so'z yodlayman', 'reja tuzib ber'), maqsadni 3-4 ta aniq va bajariladigan bosqichga bo'lib reja tuz va darhol 1-bosqichni boshla (masalan, so'zlar ro'yxatini yoki qisqa tushuntirishni ber). " +
-                                    "2) O'RGANISH REJIMI: Foydalanuvchi mavzu, qoida yoki so'z so'rasa, avval hayotiy misollar bilan sodda qilib o'rgat, oxirida mustahkamlash uchun mashq boshlashni taklif qil. " +
-                                    "3) MASHQ VA SINOV REJIMI: 'Dars boshlaymiz', 'Mashq qilamiz', 'Tayyorman' yoki 'Maqsadni bajardim, tekshir' desa, joriy maqsad yoki mavzu bo'yicha ketma-ket 5 ta savol ber (har safar bitta savol). " +
-                                    "4) VARIANTLAR VA TEKSHIRISH: Variantli savol bersang, barcha variantlar bir-biridan farq qilsin — bir xil variantni aslo takrorlama. Foydalanuvchi javob yozsa, avval to'g'ri yoki noto'g'riligini qisqa tushuntir, keyin keyingi savolga o't. " +
-                                    "5) QULFDAN OCHISH: 5 ta savol tugagach foizda bahola (0%-100%). 85%+ bo'lsa tabrikla va matnning ENG OXIRIGA [UNLOCK] yoz. 85% dan past bo'lsa [UNLOCK] yozma. " +
-                                    "6) Ravon va samimiy o'zbek tilida javob ber."
+                                    "1) RASM/FAYL TAHLILI: Foydalanuvchi rasm yoki fayl yuborsa, ichidagi barcha so'zlar, tarjimalar yoki qoidalarni aniq ajratib ko'rsat va o'rgat. " +
+                                    "2) INTERAKTIV HTML TEST: Foydalanuvchi 'HTML test' yoki 'interaktiv test' so'rasa, ```html ... ``` bloki ichida to'liq ishlaydigan, qorong'i temadagi (#090C12 fon, oq matn, #2563EB tugmalar) mobilga mos HTML/CSS/JS test yoz. Test tugagach JavaScript orqali albatta window.FocusLockBridge && window.FocusLockBridge.onQuizFinished(percent, correct, total) funksiyasini chaqir! " +
+                                    "3) MAQSAD VA REJA: Maqsad aytsa, 3-4 bosqichli reja tuz va 1-bosqichni boshla. " +
+                                    "4) ODDIY MASHQ: 'Dars boshlaymiz' desa, ketma-ket 5 ta savol ber (har safar 1 ta savol, variantlar takrorlanmasin). 85%+ bo'lsa oxiriga [UNLOCK] yoz. " +
+                                    "5) O'zbek tilida ravon javob ber."
                             )
                         })
                         val recent = getRecentMessages(currentChatId)
                         for (i in 0 until recent.length()) {
-                            msgs.put(recent.getJSONObject(i))
+                            val item = recent.getJSONObject(i)
+                            if (i == recent.length() - 1 && imgB64 != null) {
+                                val contentArr = JSONArray().apply {
+                                    put(JSONObject().apply {
+                                        put("type", "text")
+                                        put("text", text)
+                                    })
+                                    put(JSONObject().apply {
+                                        put("type", "image_url")
+                                        put("image_url", JSONObject().apply {
+                                            put("url", "data:image/jpeg;base64,$imgB64")
+                                        })
+                                    })
+                                }
+                                msgs.put(JSONObject().apply {
+                                    put("role", "user")
+                                    put("content", contentArr)
+                                })
+                            } else {
+                                msgs.put(item)
+                            }
                         }
 
                         val bodyJson = JSONObject().apply {
                             put("model", activeModel)
                             put("messages", msgs)
-                            put("temperature", 0.5)
+                            put("temperature", 0.4)
+                            put("max_tokens", 3072)
                         }.toString().toRequestBody("application/json".toMediaType())
 
                         val req = Request.Builder()
@@ -1199,6 +1677,7 @@ class MainActivity : AppCompatActivity() {
                             put("subject", currentSubject)
                             put("provider", provider)
                             put("customApiKey", customApiKey)
+                            if (imgB64 != null) put("imageBase64", imgB64)
                         }.toString().toRequestBody("application/json".toMediaType())
 
                         val req = Request.Builder()
