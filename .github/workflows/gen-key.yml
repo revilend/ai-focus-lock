@@ -1,0 +1,26 @@
+name: Generate Release Keystore
+on:
+  workflow_dispatch:
+
+jobs:
+  gen:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Create Keystore & Encode Base64
+        run: |
+          keytool -genkey -v -keystore release.jks \
+            -keyalg RSA -keysize 2048 -validity 10000 \
+            -alias revilend_key \
+            -storepass FocusLock2026! \
+            -keypass FocusLock2026! \
+            -dname "CN=Murat, OU=Revilend, O=Revilend, L=Tashkent, ST=Tashkent, C=UZ"
+          echo "=== KEYSTORE_BASE64 BOSHLANDI ==="
+          base64 -w 0 release.jks
+          echo ""
+          echo "=== KEYSTORE_BASE64 TUGADI ==="
+          
