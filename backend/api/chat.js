@@ -79,8 +79,8 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
               ];
               model = vp.find(m => ids.includes(m)) || ids.find(id => /vision|llama-4/i.test(id)) || model;
             } else {
-              const textIds = ids.filter(id => !/vision|qwen3|compound|llama-4|scout|maverick/i.test(id));
-              const pref = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
+              const textIds = ids.filter(id => !/vision|qwen3|compound|llama-4|scout|maverick|8b|allam|gemma/i.test(id));
+              const pref = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
               model = pref.find(m => textIds.includes(m)) || textIds.find(id => /llama|qwen|gemma|mixtral/i.test(id)) || textIds[0] || model;
             }
           }
@@ -109,13 +109,13 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
         body: JSON.stringify({
           model,
           messages: [{ role: 'system', content: systemPrompt }, ...formattedMessages],
-          temperature: 0.4,
+          temperature: 0.55, frequency_penalty: 0.45, presence_penalty: 0.30,
           max_tokens: 3200
         })
       });
 
       const data = await response.json();
-      if (!response.ok) throw new Error(data?.error?.message || 'AI xatosi');
+      if (!response.ok) { const em = data?.error?.message || 'AI xatosi'; if (/does not exist|not have access/i.test(em)) throw new Error('Groq kalitida bu model faol emas. Rasm o\'qish uchun Sozlamalarga Gemini API kalitini kiriting.'); throw new Error(em); }
       const reply = data.choices?.[0]?.message?.content || 'Javob olinmadi.';
       return { reply, model };
     }
