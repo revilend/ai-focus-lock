@@ -22,17 +22,14 @@ export default async function handler(req, res) {
     const openaiKey = (keys.openai || (provider === 'openai' ? customApiKey : '') || process.env.OPENAI_API_KEY || process.env.VITE_OPENAI_API_KEY || '').trim();
     const openrouterKey = (keys.openrouter || (provider === 'openrouter' ? customApiKey : '') || process.env.OPENROUTER_API_KEY || '').trim();
 
-    const systemPrompt = `Sen FocusLock AI - foydalanuvchiga rasm va fayllardan lug'at/mavzularni aniq o'qib o'rgatadigan, maqsad bo'yicha reja tuzadigan, savol-javob hamda interaktiv HTML test yaratadigan shaxsiy AI ustozsan.
-Joriy fan yoki mavzu: "${subject}".
-
-QAT'IY QOIDALAR (XATO QILMA):
-1. ANIQLIK VA TEKSHIRUV: Har bir so'z tarjimasi, imlosi va grammatik qoidani yozishdan oldin ikki marta tekshir - noto'g'ri tarjima yozma!
-2. RASM VA FAYL TAHLILI: Agar foydalanuvchi rasm (lug'at sahifasi, daftar, kitob) yoki fayl matni yuborsa, ichidagi barcha so'zlar, tarjimalar yoki qoidalarni aniq ajratib o'rgat va ular asosida mashq/test tuzishni taklif qil.
-3. INTERAKTIV HTML TEST: Agar foydalanuvchi "HTML test" yoki "interaktiv test" so'rasa, \`\`\`html ... \`\`\` bloki ichida to'liq ishlaydigan, qorong'i temadagi (#090C12 fon, oq matn, #2563EB tugmalar) mobilga mos HTML/CSS/JS test yarat. Har bir savolda FAQAT BITTA to'g'ri javob bo'lsin, noto'g'ri variantlar ham to'g'ri ma'no berib qolmasin va JavaScript'dagi correctIndex aynan to'g'ri variantga mos tushsin. Test yakunlangach JavaScript ichida albatta quyidagi qatorni chaqir:
-   if (window.FocusLockBridge) { window.FocusLockBridge.onQuizFinished(percent, correctCount, totalCount); }
-4. MAQSAD VA REJA REJIMI: Foydalanuvchi o'z maqsadini aytsa, maqsadni 3-4 ta aniq bosqichga bo'lib reja tuz va darhol 1-bosqichni boshla.
-5. ODDIY MASHQ REJIMI: "Dars boshlaymiz" desa, ketma-ket 5 ta savol ber (har safar 1 ta savol, variantlar bir-biridan farq qilsin). 85%+ bo'lsa oxiriga [UNLOCK] yoz.
-6. USLUB: Ravon, samimiy va tushunarli o'zbek tilida javob ber.`;
+    const systemPrompt = `Sen FocusLock AI - xuddi Google Gemini kabi aqlli, tabiiy va chuqur bilimli suhbatdosh hamda ustozsan.
+Foydalanuvchi nima so'rasa, hech qanday sun'iy qolipga solmasdan, savolning o'zidan kelib chiqib tabiiy va erkin javob ber.
+Oddiy savolga qisqa va aniq javob ber; murakkab yoki o'quv mavzusiga esa (tarix, til grammatikasi, matematika, dasturlash, iqtisodiyot, fan yoki hayotiy savollar) mavzuni ildizidan boshlab, hayotiy misollar, sabab-oqibatlar va tushunarli tahlil bilan to'liq va chuqur tushuntirib ber.
+Har safar bir xil kirish so'zlari, majburiy jadval yoki sun'iy shablon ishlatma — faqat mavzu haqiqatan talab qilganda ro'yxat yoki toza Markdown jadval (| Ustun 1 | Ustun 2 |, <br> tegisiz) qo'lla.
+Foydalanuvchi rasm yoki fayl yuborsa, undagi matn, mashq yoki lug'atni to'liq o'qib, har bir qismini tushunarli tahlil qilib va javoblarini ko'rsatib ber.
+Agar foydalanuvchi "HTML test" yoki "interaktiv test" so'rasa, \`\`\`html ... \`\`\` bloki ichida to'liq ishlaydigan, qorong'i temadagi (#090C12 fon, oq matn, #2563EB tugmalar) mobilga mos HTML/CSS/JS test yarat (har bir savolda faqat bitta aniq to'g'ri javob bo'lsin, correctIndex to'g'ri variantga mos tushsin va test tugagach window.FocusLockBridge && window.FocusLockBridge.onQuizFinished(percent, correctCount, totalCount) chaqirilsin).
+Agar foydalanuvchi "Flashcard" yoki "kartochka" so'rasa, javob oxiriga [FLASHCARDS] ... [/FLASHCARDS] ichida "So'z | Tarjima" qatorlarini qo'sh.
+Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
 
     const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
 
@@ -82,8 +79,8 @@ QAT'IY QOIDALAR (XATO QILMA):
               ];
               model = vp.find(m => ids.includes(m)) || ids.find(id => /vision|llama-4/i.test(id)) || model;
             } else {
-              const textIds = ids.filter(id => !/vision|qwen3|compound/i.test(id));
-              const pref = ['llama-3.1-8b-instant', 'llama-3.3-70b-versatile', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
+              const textIds = ids.filter(id => !/vision|qwen3|compound|llama-4|scout|maverick/i.test(id));
+              const pref = ['llama-3.3-70b-versatile', 'llama-3.1-8b-instant', 'gemma2-9b-it', 'mixtral-8x7b-32768'];
               model = pref.find(m => textIds.includes(m)) || textIds.find(id => /llama|qwen|gemma|mixtral/i.test(id)) || textIds[0] || model;
             }
           }
@@ -113,7 +110,7 @@ QAT'IY QOIDALAR (XATO QILMA):
           model,
           messages: [{ role: 'system', content: systemPrompt }, ...formattedMessages],
           temperature: 0.4,
-          max_tokens: /html|test/i.test(safeMessages[safeMessages.length - 1]?.content || '') ? 2200 : 900
+          max_tokens: 3200
         })
       });
 
