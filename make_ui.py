@@ -1398,7 +1398,8 @@ MAIN_KT_LINES = [
     "                    sb.append(' ')",
     '                }',
     '            }',
-    '            val cleaned = sb.toString().split(charArrayOf(\' \', \'\\t\', \'\\n\', \'\\r\')).filter { it.isNotBlank() }.joinToString(" ").take(12000)',
+    '            val cleaned = sb.toString().split(" ", "\t", "\n", "\r").filter { it.isNotBlank() }.joinToString(" ").take(12000)
+    
     '',
     '            if (cleaned.length < 5) {',
     '                Toast.makeText(this, "Fayldan matn o\'qib bo\'lmadi. Rasmga olib yuklab ko\'ring.", Toast.LENGTH_LONG).show()',
