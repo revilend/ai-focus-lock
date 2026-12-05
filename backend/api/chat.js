@@ -43,21 +43,31 @@ Agar foydalanuvchi dars davomida mashq yoki savollarga to'g'ri javob berib mavzu
         }
         return { role: m.role === 'assistant' ? 'model' : 'user', parts };
       });
-      const gRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            systemInstruction: { parts: [{ text: systemPrompt }] },
-            contents
-          })
+      const candidateModels = ['gemini-3.5-flash-lite', 'gemini-2.5-flash-lite', 'gemini-2.5-flash'];
+      let lastErr = 'Gemini API xatosi';
+      for (const modelId of candidateModels) {
+        const gRes = await fetch(
+          `https://generativelanguage.googleapis.com/v1beta/models/${modelId}:generateContent?key=${apiKey}`,
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              systemInstruction: { parts: [{ text: systemPrompt }] },
+              contents
+            })
+          }
+        );
+        const gData = await gRes.json();
+        if (gRes.ok) {
+          const reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text || 'Javob olinmadi.';
+          return { reply, model: modelId };
         }
-      );
-      const gData = await gRes.json();
-      if (!gRes.ok) throw new Error(gData?.error?.message || 'Gemini API xatosi');
-      const reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text || 'Javob olinmadi.';
-      return { reply, model: 'gemini-3.5-flash-lite' };
+        lastErr = gData?.error?.message || `Gemini API xatosi (${gRes.status})`;
+        if (gRes.status !== 404 && !/not found|no longer available/i.test(lastErr)) {
+          throw new Error(lastErr);
+        }
+      }
+      throw new Error(lastErr);
     }
 
     async function runOpenAICompat(baseUrl, apiKey, defaultModel, isGroq = false) {
