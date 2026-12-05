@@ -1585,7 +1585,7 @@ MAIN_KT_LINES = [
     '                    getSharedPreferences("focuslock_prefs", Context.MODE_PRIVATE)',
     '                        .edit().putString("subject", currentSubject).apply()',
     '                    subjectTitle.text = "$currentSubject ⌄"',
-    '                    StudyReminderReceiver.scheduleNextReminder(this)',
+    '                    StudyReminderReceiver.scheduleNextReminder(this@MainActivity)',
     '                    loadMessagesForChat(currentChatId)',
     '                    refreshDrawerSessions()',
     '                    drawerLayout.closeDrawers()',
