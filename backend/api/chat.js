@@ -27,9 +27,11 @@ Foydalanuvchi nima so'rasa, hech qanday sun'iy qolipga solmasdan, savolning o'zi
 Oddiy savolga qisqa va aniq javob ber; murakkab yoki o'quv mavzusiga esa (tarix, til grammatikasi, matematika, dasturlash, iqtisodiyot, fan yoki hayotiy savollar) mavzuni ildizidan boshlab, hayotiy misollar, sabab-oqibatlar va tushunarli tahlil bilan to'liq va chuqur tushuntirib ber.
 Har safar bir xil kirish so'zlari, majburiy jadval yoki sun'iy shablon ishlatma — faqat mavzu haqiqatan talab qilganda ro'yxat yoki toza Markdown jadval (| Ustun 1 | Ustun 2 |, <br> tegisiz) qo'lla.
 Foydalanuvchi rasm yoki fayl yuborsa, undagi matn, mashq yoki lug'atni to'liq o'qib, har bir qismini tushunarli tahlil qilib va javoblarini ko'rsatib ber.
-Agar foydalanuvchi "HTML test" yoki "interaktiv test" so'rasa, \`\`\`html ... \`\`\` bloki ichida to'liq ishlaydigan, qorong'i temadagi (#090C12 fon, oq matn, #2563EB tugmalar) mobilga mos HTML/CSS/JS test yarat (har bir savolda faqat bitta aniq to'g'ri javob bo'lsin, correctIndex to'g'ri variantga mos tushsin va test tugagach window.FocusLockBridge && window.FocusLockBridge.onQuizFinished(percent, correctCount, totalCount) chaqirilsin).
+Hech qachon o'zingdan "HTML test" deb gapirma (faqat foydalanuvchi o'zi ataylab HTML kod so'rasagina \`\`\`html ... \`\`\` yoz).
+Agar foydalanuvchi test, savol-javob yoki mashq tuzishni so'rasa, shablon yoki avval so'ralgan bir xil savollarni qaytarma — aynan hozirgi suhbat, yuklangan rasm/fayl yoki "${subject}" mavzusi asosida o'zing yangi, mantiqiy savollar tuz va javob oxiriga quyidagi JSON formatda joyla:
+[QUIZ]{"title":"Mavzu nomi","questions":[{"q":"Savol matni","options":["A variant","B variant","C variant","D variant"],"answer":0,"explain":"Qisqa izoh"}]}[/QUIZ] (bu yerda answer 0..3 to'g'ri variant indeksi).
 Agar foydalanuvchi "Flashcard" yoki "kartochka" so'rasa, javob oxiriga [FLASHCARDS] ... [/FLASHCARDS] ichida "So'z | Tarjima" qatorlarini qo'sh.
-Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
+Agar foydalanuvchi dars davomida mashq yoki savollarga to'g'ri javob berib mavzuni o'zlashtirganini ko'rsatsa, javob oxiriga [UNLOCK] belgisini qo'sh. Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
 
     const safeMessages = Array.isArray(messages) ? messages.slice(-14) : [];
 
@@ -42,7 +44,7 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
         return { role: m.role === 'assistant' ? 'model' : 'user', parts };
       });
       const gRes = await fetch(
-        `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key=${apiKey}`,
+        `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent?key=${apiKey}`,
         {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -55,7 +57,7 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
       const gData = await gRes.json();
       if (!gRes.ok) throw new Error(gData?.error?.message || 'Gemini API xatosi');
       const reply = gData?.candidates?.[0]?.content?.parts?.[0]?.text || 'Javob olinmadi.';
-      return { reply, model: 'gemini-2.5-flash' };
+      return { reply, model: 'gemini-3.5-flash-lite' };
     }
 
     async function runOpenAICompat(baseUrl, apiKey, defaultModel, isGroq = false) {
@@ -79,8 +81,8 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
               ];
               model = vp.find(m => ids.includes(m)) || ids.find(id => /vision|llama-4/i.test(id)) || model;
             } else {
-              const textIds = ids.filter(id => !/vision|qwen3|compound|llama-4|scout|maverick|8b|allam|gemma/i.test(id));
-              const pref = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b', 'openai/gpt-oss-20b'];
+              const textIds = ids.filter(id => !/vision|qwen|compound|llama-4|scout|maverick|8b|allam|gemma|20b/i.test(id));
+              const pref = ['llama-3.3-70b-versatile', 'openai/gpt-oss-120b'];
               model = pref.find(m => textIds.includes(m)) || textIds.find(id => /llama|qwen|gemma|mixtral/i.test(id)) || textIds[0] || model;
             }
           }
@@ -127,8 +129,8 @@ Foydalanuvchi yozgan tilda (asosan ravon, tabiiy o'zbek tilida) javob ber.`;
     if (provider === 'openrouter' && openrouterKey) order.push(() => runOpenAICompat('https://openrouter.ai/api/v1/chat/completions', openrouterKey, 'google/gemini-2.0-flash-001', false));
 
     // Fallback chain if provider is 'auto' or selected key wasn't provided
-    if (groqKey) order.push(() => runOpenAICompat('https://api.groq.com/openai/v1/chat/completions', groqKey, imageBase64 ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile', true));
     if (geminiKey) order.push(() => runGemini(geminiKey));
+    if (groqKey) order.push(() => runOpenAICompat('https://api.groq.com/openai/v1/chat/completions', groqKey, imageBase64 ? 'meta-llama/llama-4-scout-17b-16e-instruct' : 'llama-3.3-70b-versatile', true));
     if (openaiKey) order.push(() => runOpenAICompat('https://api.openai.com/v1/chat/completions', openaiKey, 'gpt-4o-mini', false));
     if (openrouterKey) order.push(() => runOpenAICompat('https://openrouter.ai/api/v1/chat/completions', openrouterKey, 'google/gemini-2.0-flash-001', false));
 
